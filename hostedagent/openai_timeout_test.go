@@ -57,11 +57,18 @@ func TestOpenAIModelReasoningEffortWire(t *testing.T) {
 			if present != tc.want || (present && thinking["type"] != "disabled") {
 				t.Errorf("thinking payload = %v; effort %q", payload["thinking"], tc.reasoningEffort)
 			}
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`)), Header: make(http.Header), Request: r}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`)), Header: http.Header{"Content-Type": {"application/json"}}, Request: r}, nil
 		})
-		_, err = m.generate(context.Background(), &model.LLMRequest{Contents: []*genai.Content{genai.NewContentFromText("hello", genai.RoleUser)}})
-		if err != nil {
-			t.Fatal(err)
+		req := &model.LLMRequest{Contents: []*genai.Content{genai.NewContentFromText("hello", genai.RoleUser)}}
+		var text string
+		for resp, err := range m.GenerateContent(context.Background(), req, false) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			text = resp.Content.Parts[0].Text
+		}
+		if text != "ok" {
+			t.Fatalf("got %q", text)
 		}
 	}
 }

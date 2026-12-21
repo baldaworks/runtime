@@ -60,3 +60,7 @@ func ValidateAIStudioModel(modelName string) error {
 	}
 	return nil
 }
+
+// AI Studio uses ADK’s tool fallback for structured output. Keep client creation lazy.
+
+func (*lazyAIStudioModel) Capabilities() model.Capabilities { return model.Capabilities{} }

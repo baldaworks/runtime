@@ -40,6 +40,20 @@ go get github.com/baldaworks/runtime/v2
 
 ### OpenAI-compatible request options
 
+The `openai` provider uses Go ADK's `openaimodel` with Chat Completions.
+Set `OPENAI_BASE_URL` before constructing the model to select a compatible
+endpoint. The adapter keeps one HTTP attempt per call and forwards streaming
+and structured response schemas to ADK. Endpoint support varies. Tool names
+outside the OpenAI format get stable aliases in declarations, tool choices
+and history. The runtime restores original names before tool dispatch.
+ADK expects tool arguments encoded as a JSON object and serializes tool
+results as JSON. Providers that double-encode arguments need to normalize
+them at the endpoint.
+
+The `aistudio` provider uses ADK's Gemini model and initializes the client on
+first execution. Custom models passed to `hostedagent.New` must implement
+`model.LLM.Capabilities()` with ADK v2.11.0 (Go 1.26.12 or later).
+
 OpenAI-compatible providers use a 30-second HTTP request timeout by default. Set
 `runtime.providers.<name>.openai.timeout` to a positive Go duration when a
 provider needs longer requests:

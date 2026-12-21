@@ -261,3 +261,7 @@ func TestAIStudioNilOverridePreservesExactRecipeAndPresentOverrideNormalizes(t *
 		t.Fatalf("hosted model names = %#v", hostedModels)
 	}
 }
+
+func (successHostedModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+
+func (errorHostedModel) Capabilities() model.Capabilities { return model.Capabilities{} }

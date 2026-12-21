@@ -35,3 +35,5 @@ func ExampleNew() {
 	// assistant
 	// Hosted assistant
 }
+
+func (exampleModel) Capabilities() model.Capabilities { return model.Capabilities{} }

@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"google.golang.org/adk/v2/model"
+	"google.golang.org/genai"
 )
 
 // hostedModelObservation records only a successful model execution by the
@@ -71,4 +72,20 @@ func (m *observedHostedModel) GenerateContent(ctx context.Context, req *model.LL
 			m.observation.record(m.modelName)
 		}
 	}
+}
+
+// RunHTTPOptions preserves ADK's provider-specific request filtering.
+func (m *observedHostedModel) RunHTTPOptions(opts *genai.HTTPOptions) *genai.HTTPOptions {
+	if f, ok := m.LLM.(model.RunHTTPOptionsFilter); ok {
+		return f.RunHTTPOptions(opts)
+	}
+	return opts
+}
+
+// RunLabels preserves ADK's provider-specific label filtering.
+func (m *observedHostedModel) RunLabels(labels map[string]string) map[string]string {
+	if f, ok := m.LLM.(model.RunLabelsFilter); ok {
+		return f.RunLabels(labels)
+	}
+	return labels
 }

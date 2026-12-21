@@ -168,3 +168,5 @@ func TestNew_PassesToolsToLLMAgent(t *testing.T) {
 		t.Fatalf("function declarations = %#v, want ping", decls)
 	}
 }
+
+func (*captureModel) Capabilities() model.Capabilities { return model.Capabilities{} }
