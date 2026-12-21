@@ -228,7 +228,7 @@ func (f *Factory) ValidateAgent(agentID string) error {
 		return fmt.Errorf("agent type %q is not supported", resolvedCfg.Type)
 	}
 	switch resolvedCfg.Type {
-	case agentconfig.AgentTypeOpenAI:
+	case agentconfig.AgentTypeOpenAI, agentconfig.AgentTypeDeepSeek:
 		return hostedagent.ValidateOpenAIModelOptions(resolvedCfg.APIKey, resolvedCfg.Model, hostedagent.OpenAIModelOptions{
 			Timeout: resolvedCfg.Timeout, ReasoningEffort: resolvedCfg.ReasoningEffort,
 		})
@@ -301,10 +301,10 @@ func (f *Factory) build(ctx context.Context, req BuildRequest, withControl bool)
 		return construction{}, fmt.Errorf("unsupported agent type %q for agent %q", cfg.Type, req.AgentID)
 	}
 	if req.ModelOverride != nil && cfg.Type != agentconfig.AgentTypeGenericACP &&
-		cfg.Type != agentconfig.AgentTypeOpenAI && cfg.Type != agentconfig.AgentTypeAIStudio {
+		!agentconfig.IsHostedType(cfg.Type) {
 		return construction{}, ErrModelOverrideUnsupported
 	}
-	if withControl && (cfg.Type == agentconfig.AgentTypeOpenAI || cfg.Type == agentconfig.AgentTypeAIStudio) {
+	if withControl && agentconfig.IsHostedType(cfg.Type) {
 		req.hostedObservation = &hostedModelObservation{}
 	}
 	if withControl && cfg.Type == agentconfig.AgentTypeGenericACP {
@@ -688,7 +688,8 @@ func cloneStringMap(src map[string]string) map[string]string {
 // constructors registry.
 var constructors = map[string]constructor{
 	agentconfig.AgentTypeGenericACP: acpConstructor,
-	agentconfig.AgentTypeOpenAI:     openAIConstructor,
+	agentconfig.AgentTypeOpenAI:     chatConstructor,
+	agentconfig.AgentTypeDeepSeek:   chatConstructor,
 	agentconfig.AgentTypeAIStudio:   aistudioConstructor,
 	agentconfig.AgentTypePool:       poolConstructor,
 }
@@ -878,12 +879,18 @@ var poolConstructor = func(ctx context.Context, cfg agentconfig.ResolvedConfig, 
 	return poolagent.NewPoolAgent(ctx, req.AgentID, poolMembers, poolReq, creator)
 }
 
-var openAIConstructor = func(ctx context.Context, cfg agentconfig.ResolvedConfig, req BuildRequest, f *Factory, resolvedMCP map[string]agentconfig.MCPServerConfig) (agent.Agent, error) {
-	if cfg.Type != agentconfig.AgentTypeOpenAI {
-		return nil, fmt.Errorf("unknown openai agent type %q", cfg.Type)
-	}
+var chatConstructor = func(ctx context.Context, cfg agentconfig.ResolvedConfig, req BuildRequest, f *Factory, resolvedMCP map[string]agentconfig.MCPServerConfig) (agent.Agent, error) {
 	modelName := constructionModel(req, cfg)
-	llmModel, err := newOpenAIModel(cfg.APIKey, modelName, cfg.Timeout, cfg.ReasoningEffort)
+	var llmModel model.LLM
+	var err error
+	switch cfg.Type {
+	case agentconfig.AgentTypeOpenAI:
+		llmModel, err = newOpenAIModel(cfg.APIKey, modelName, cfg.Timeout, cfg.ReasoningEffort)
+	case agentconfig.AgentTypeDeepSeek:
+		llmModel, err = hostedagent.NewDeepSeekModel(cfg.APIKey, modelName, cfg.BaseURL, hostedagent.OpenAIModelOptions{Timeout: cfg.Timeout, ReasoningEffort: cfg.ReasoningEffort})
+	default:
+		return nil, fmt.Errorf("unknown chat provider %q", cfg.Type)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -2,325 +2,131 @@ package hostedagent
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/runner"
+	"google.golang.org/adk/v2/session"
+	"google.golang.org/adk/v2/tool"
+	"google.golang.org/adk/v2/tool/functiontool"
 	"google.golang.org/genai"
 )
 
-// testFuncName is the function name used across these fixtures.
-const testFuncName = "list_vaults"
+type roundTripFunc func(*http.Request) (*http.Response, error)
 
-// JSON Schema type keywords expected on the wire. They are lower case: genai
-// spells its own enum values in upper case, and sending that form is rejected.
-const (
-	schemaTypeObject  = "object"
-	schemaTypeString  = "string"
-	schemaTypeInteger = "integer"
-	schemaTypeNumber  = "number"
-	schemaTypeBoolean = "boolean"
-	schemaTypeArray   = "array"
-)
-
-func TestOpenAIToolsFromConfig_NilConfig(t *testing.T) {
-	defs := openAIToolsFromConfig(nil)
-	if len(defs) != 0 {
-		t.Fatalf("expected empty, got %d", len(defs))
-	}
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
 }
 
-func TestOpenAIToolsFromConfig_EmptyTools(t *testing.T) {
-	cfg := &genai.GenerateContentConfig{}
-	defs := openAIToolsFromConfig(cfg)
-	if len(defs) != 0 {
-		t.Fatalf("expected empty, got %d", len(defs))
-	}
-}
+func TestStreamRestoresToolName(t *testing.T) {
+	const name = "balda.workspace.read"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Stream bool
+			Tools  []struct{ Function struct{ Name string } }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !body.Stream || len(body.Tools) != 1 {
+			t.Errorf("stream request: %+v, %v", body, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, `data: {"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"abc","type":"function","function":{"name":%q,"arguments":"{"}}]}}]}
 
-func TestOpenAIToolsFromConfig_SingleFunction(t *testing.T) {
-	cfg := &genai.GenerateContentConfig{
-		Tools: []*genai.Tool{
-			{
-				FunctionDeclarations: []*genai.FunctionDeclaration{
-					{
-						Name:        testFuncName,
-						Description: "List all vaults",
-					},
-				},
-			},
-		},
-	}
+data: {"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}
 
-	defs := openAIToolsFromConfig(cfg)
-	if len(defs) != 1 {
-		t.Fatalf("expected 1 tool, got %d", len(defs))
-	}
-	if defs[0].Type != "function" {
-		t.Fatalf("expected type 'function', got %q", defs[0].Type)
-	}
+data: [DONE]
 
-	var fn openAIFunction
-	if err := json.Unmarshal(defs[0].Function, &fn); err != nil {
-		t.Fatalf("unmarshal function: %v", err)
-	}
-	if fn.Name != testFuncName {
-		t.Fatalf("expected name 'list_vaults', got %q", fn.Name)
-	}
-	if fn.Description != "List all vaults" {
-		t.Fatalf("expected description 'List all vaults', got %q", fn.Description)
-	}
-}
-
-func TestOpenAIToolsFromConfig_WithParameters(t *testing.T) {
-	cfg := &genai.GenerateContentConfig{
-		Tools: []*genai.Tool{
-			{
-				FunctionDeclarations: []*genai.FunctionDeclaration{
-					{
-						Name:        "search_notes",
-						Description: "Search notes",
-						Parameters: &genai.Schema{
-							Type: genai.TypeObject,
-							Properties: map[string]*genai.Schema{
-								"query": {Type: genai.TypeString},
-							},
-							Required: []string{"query"},
-						},
-					},
-				},
-			},
-		},
-	}
-
-	defs := openAIToolsFromConfig(cfg)
-	if len(defs) != 1 {
-		t.Fatalf("expected 1 tool, got %d", len(defs))
-	}
-
-	var fn openAIFunction
-	if err := json.Unmarshal(defs[0].Function, &fn); err != nil {
-		t.Fatalf("unmarshal function: %v", err)
-	}
-	var params map[string]any
-	if err := json.Unmarshal(fn.Parameters, &params); err != nil {
-		t.Fatalf("unmarshal parameters: %v", err)
-	}
-	if params["type"] != schemaTypeObject {
-		t.Fatalf("expected the JSON Schema keyword %q, got %v", schemaTypeObject, params["type"])
-	}
-}
-
-func TestOpenAIToolsFromConfig_MultipleFunctions(t *testing.T) {
-	cfg := &genai.GenerateContentConfig{
-		Tools: []*genai.Tool{
-			{
-				FunctionDeclarations: []*genai.FunctionDeclaration{
-					{Name: "tool_a"},
-					{Name: "tool_b"},
-				},
-			},
-		},
-	}
-
-	defs := openAIToolsFromConfig(cfg)
-	if len(defs) != 2 {
-		t.Fatalf("expected 2 tools, got %d", len(defs))
-	}
-}
-
-func TestParseChatResponse_TextOnly(t *testing.T) {
-	resp := `{"choices":[{"index":0,"message":{"role":"assistant","content":"Hello!"}}]}`
-	content, err := parseChatResponse([]byte(resp))
+`, body.Tools[0].Function.Name)
+	}))
+	defer srv.Close()
+	t.Setenv("OPENAI_BASE_URL", srv.URL)
+	m, err := NewOpenAIModel("key", "test")
 	if err != nil {
-		t.Fatalf("parseChatResponse() error = %v", err)
+		t.Fatal(err)
 	}
-	if len(content.Parts) != 1 || content.Parts[0].Text != "Hello!" {
-		t.Fatalf("expected text 'Hello!', got %#v", content.Parts)
-	}
-}
-
-func TestParseChatResponse_ToolCallsOnly(t *testing.T) {
-	resp := `{
-		"choices":[{
-			"index":0,
-			"message":{
-				"role":"assistant",
-				"content":null,
-				"tool_calls":[
-					{
-						"id":"call_1",
-						"type":"function",
-						"function":{"name":"list_vaults","arguments":"{}"}
-					}
-				]
+	req := &model.LLMRequest{Contents: []*genai.Content{genai.NewContentFromText("read", genai.RoleUser)}, Config: &genai.GenerateContentConfig{Tools: []*genai.Tool{{FunctionDeclarations: []*genai.FunctionDeclaration{{Name: name}}}}}}
+	var got string
+	for resp, err := range m.GenerateContent(t.Context(), req, true) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.Content == nil {
+			continue
+		}
+		for _, part := range resp.Content.Parts {
+			if call := part.FunctionCall; call != nil && !resp.Partial {
+				got = call.Name
 			}
-		}]
-	}`
-	content, err := parseChatResponse([]byte(resp))
-	if err != nil {
-		t.Fatalf("parseChatResponse() error = %v", err)
+		}
 	}
-	if len(content.Parts) != 1 {
-		t.Fatalf("expected 1 part, got %d", len(content.Parts))
-	}
-	if content.Parts[0].FunctionCall == nil {
-		t.Fatal("expected FunctionCall part, got nil")
-	}
-	if content.Parts[0].FunctionCall.Name != testFuncName {
-		t.Fatalf("expected function name 'list_vaults', got %q", content.Parts[0].FunctionCall.Name)
+	if got != name {
+		t.Fatalf("got tool %q, want %q", got, name)
 	}
 }
 
-func TestParseChatResponse_TextAndToolCalls(t *testing.T) {
-	resp := `{
-		"choices":[{
-			"index":0,
-			"message":{
-				"role":"assistant",
-				"content":"I will search for that.",
-				"tool_calls":[
-					{
-						"id":"call_1",
-						"type":"function",
-						"function":{"name":"search_notes","arguments":"{\"query\":\"test\"}"}
-					}
-				]
+func TestDeepSeekToolRoundTrip(t *testing.T) {
+	const name = "balda.test.ping"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Thinking struct{ Type string }
+			Tools    []struct{ Function struct{ Name string } }
+			Messages []struct {
+				Role       string
+				Content    string
+				ToolCallID string `json:"tool_call_id"`
 			}
-		}]
-	}`
-	content, err := parseChatResponse([]byte(resp))
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Thinking.Type != "disabled" || len(body.Tools) != 1 || len(body.Messages) == 0 {
+			t.Errorf("request: %+v, %v", body, err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		last := body.Messages[len(body.Messages)-1]
+		if last.Role == "user" {
+			_, _ = fmt.Fprintf(w, `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"abc","type":"function","function":{"name":%q,"arguments":"{\"value\":\"ping\"}"}}]}}]}`, body.Tools[0].Function.Name)
+			return
+		}
+		if last.Role != "tool" || last.ToolCallID != "abc" || !strings.Contains(last.Content, "ping-ok") {
+			t.Errorf("tool result: %+v", last)
+		}
+		_, _ = fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"done"}}]}`)
+	}))
+	defer srv.Close()
+	t.Setenv("OPENAI_BASE_URL", "http://127.0.0.1:1")
+	m, err := NewDeepSeekModel("test-key", "deepseek-v4-pro", srv.URL+"/v1", OpenAIModelOptions{ReasoningEffort: "none"})
 	if err != nil {
-		t.Fatalf("parseChatResponse() error = %v", err)
+		t.Fatal(err)
 	}
-	if len(content.Parts) != 2 {
-		t.Fatalf("expected 2 parts, got %d", len(content.Parts))
-	}
-	if content.Parts[0].Text != "I will search for that." {
-		t.Fatalf("expected text, got %q", content.Parts[0].Text)
-	}
-	if content.Parts[1].FunctionCall == nil || content.Parts[1].FunctionCall.Name != "search_notes" {
-		t.Fatal("expected FunctionCall in second part")
-	}
-}
-
-func TestParseChatResponse_MissingChoices(t *testing.T) {
-	resp := `{"choices":[]}`
-	_, err := parseChatResponse([]byte(resp))
-	if err == nil {
-		t.Fatal("expected error for empty choices")
-	}
-}
-
-func TestParseChatResponse_EmptyContentAndToolCalls(t *testing.T) {
-	resp := `{"choices":[{"index":0,"message":{"role":"assistant","content":""}}]}`
-	_, err := parseChatResponse([]byte(resp))
-	if err == nil {
-		t.Fatal("expected error for empty content and no tool_calls")
-	}
-}
-
-func TestContentToOpenAI_NilContent(t *testing.T) {
-	text, calls, responses := contentToOpenAI(nil)
-	if text != "" || len(calls) != 0 || len(responses) != 0 {
-		t.Fatalf("expected empty, got text=%q calls=%d responses=%d", text, len(calls), len(responses))
-	}
-}
-
-func TestContentToOpenAI_TextOnly(t *testing.T) {
-	c := genai.NewContentFromText("hello", genai.RoleModel)
-	text, calls, _ := contentToOpenAI(c)
-	if text != "hello" || len(calls) != 0 {
-		t.Fatalf("expected text 'hello', got text=%q calls=%d", text, len(calls))
-	}
-}
-
-func TestContentToOpenAI_FunctionCall(t *testing.T) {
-	c := &genai.Content{
-		Role: genai.RoleModel,
-		Parts: []*genai.Part{
-			genai.NewPartFromFunctionCall(testFuncName, map[string]any{}),
-		},
-	}
-	text, calls, _ := contentToOpenAI(c)
-	if text != "" || len(calls) != 1 {
-		t.Fatalf("expected 1 call, got text=%q calls=%d", text, len(calls))
-	}
-	if calls[0].Function.Name != testFuncName {
-		t.Fatalf("expected 'list_vaults', got %q", calls[0].Function.Name)
-	}
-}
-
-func TestContentToOpenAI_FunctionResponse(t *testing.T) {
-	c := &genai.Content{
-		Role: genai.RoleModel,
-		Parts: []*genai.Part{
-			genai.NewPartFromFunctionResponse(testFuncName, map[string]any{"result": "ok"}),
-		},
-	}
-	text, calls, responses := contentToOpenAI(c)
-	if text != "" || len(calls) != 0 {
-		t.Fatalf("expected no calls, got text=%q calls=%d", text, len(calls))
-	}
-	if len(responses) != 1 {
-		t.Fatalf("expected 1 tool response, got %d", len(responses))
-	}
-	if responses[0].Role != "tool" {
-		t.Fatalf("expected role 'tool', got %q", responses[0].Role)
-	}
-	if responses[0].ToolCallID != testFuncName {
-		t.Fatalf("expected ToolCallID %q, got %q", testFuncName, responses[0].ToolCallID)
-	}
-}
-
-func TestBuildChatRequest_WithTools(t *testing.T) {
-	req := &genai.GenerateContentConfig{
-		Tools: []*genai.Tool{
-			{
-				FunctionDeclarations: []*genai.FunctionDeclaration{
-					{Name: testFuncName},
-				},
-			},
-		},
-	}
-
-	llmReq := &model.LLMRequest{
-		Contents: []*genai.Content{
-			genai.NewContentFromText("hello", genai.RoleUser),
-		},
-		Config: req,
-	}
-
-	payload, err := buildChatRequest(llmReq, "test-model")
+	ping, err := functiontool.New(functiontool.Config{Name: name, Description: "Ping"}, func(_ agent.Context, args pingArgs) (pingResult, error) {
+		return pingResult{Value: args.Value + "-ok"}, nil
+	})
 	if err != nil {
-		t.Fatalf("buildChatRequest() error = %v", err)
+		t.Fatal(err)
 	}
-	if len(payload.Tools) != 1 {
-		t.Fatalf("expected 1 tool, got %d", len(payload.Tools))
-	}
-	if payload.Tools[0].Type != "function" {
-		t.Fatalf("expected type 'function', got %q", payload.Tools[0].Type)
-	}
-}
-
-func TestBuildChatRequest_WithoutTools(t *testing.T) {
-	llmReq := &model.LLMRequest{
-		Contents: []*genai.Content{
-			genai.NewContentFromText("hello", genai.RoleUser),
-		},
-	}
-
-	payload, err := buildChatRequest(llmReq, "test-model")
+	ag, err := New(Config{Name: "hosted", Model: m, Tools: []tool.Tool{ping}})
 	if err != nil {
-		t.Fatalf("buildChatRequest() error = %v", err)
+		t.Fatal(err)
 	}
-	if len(payload.Tools) != 0 {
-		t.Fatalf("expected 0 tools, got %d", len(payload.Tools))
+	r, err := runner.New(runner.Config{AppName: "test", Agent: ag, SessionService: session.InMemoryService(), AutoCreateSession: true})
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestBuildChatRequest_MissingContent(t *testing.T) {
-	_, err := buildChatRequest(&model.LLMRequest{}, "test-model")
-	if err == nil {
-		t.Fatal("expected error for missing content")
+	var answer string
+	for ev, err := range r.Run(t.Context(), "u", "s", genai.NewContentFromText("ping", genai.RoleUser), agent.RunConfig{}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ev.Content != nil && ev.IsFinalResponse() {
+			answer = ev.Content.Parts[0].Text
+		}
+	}
+	if answer != "done" {
+		t.Fatalf("answer: %q", answer)
 	}
 }

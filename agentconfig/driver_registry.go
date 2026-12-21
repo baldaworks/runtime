@@ -3,6 +3,7 @@ package agentconfig
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
 	"sort"
 	"strings"
 )
@@ -293,7 +294,7 @@ func validateEnvironmentConfig(values map[string]string) error {
 }
 
 func configuredBlockNames(cfg Config) []string {
-	blocks := make([]string, 0, 13)
+	blocks := make([]string, 0, 14)
 	appendIf := func(name string, present bool) {
 		if present {
 			blocks = append(blocks, name)
@@ -310,6 +311,7 @@ func configuredBlockNames(cfg Config) []string {
 	appendIf(AgentTypeAgyACP, cfg.AgyACP != nil)
 	appendIf(AgentTypeAntigravityACP, cfg.AntigravityACP != nil)
 	appendIf(AgentTypeOpenAI, cfg.OpenAI != nil)
+	appendIf(AgentTypeDeepSeek, cfg.DeepSeek != nil)
 	appendIf(AgentTypeAIStudio, cfg.AIStudio != nil)
 	appendIf(AgentTypePool, cfg.PoolConfig != nil)
 	return blocks
@@ -359,7 +361,13 @@ func builtinDriverRegistrations() []driverRegistration {
 		}, func(spec ACPConfig) []string {
 			return []string{npxCommand, npxYesFlag, acpRunPackage(spec.BridgeVersion), "run", "antigravity-acp"}
 		}),
-		newHostedDriver(AgentTypeOpenAI, func(cfg Config) *LocalAPIConfig { return cfg.OpenAI }, validateOpenAI, resolveOpenAI),
+		newChatDriver(AgentTypeOpenAI, func(cfg Config) *LocalAPIConfig { return cfg.OpenAI }),
+		newChatDriver(AgentTypeDeepSeek, func(cfg Config) *LocalAPIConfig {
+			if cfg.DeepSeek == nil {
+				return nil
+			}
+			return &cfg.DeepSeek.LocalAPIConfig
+		}),
 		newHostedDriver(AgentTypeAIStudio, func(cfg Config) *LocalAPIConfig { return cfg.AIStudio }, nil, resolveAIStudio),
 		newPoolDriver(),
 		newGeminiDriver(),
@@ -515,19 +523,51 @@ func newHostedDriver(agentType string, block func(Config) *LocalAPIConfig, valid
 	}
 }
 
-func validateOpenAI(cfg Config) error {
-	if cfg.OpenAI == nil {
+func newChatDriver(provider string, block func(Config) *LocalAPIConfig) driverRegistration {
+	validate := func(cfg Config) error {
+		c := block(cfg)
+		if c == nil {
+			return nil
+		}
+		if _, err := parseHostedTimeout(provider, c.Timeout); err != nil {
+			return err
+		}
+		if c.ReasoningEffort != "" && c.ReasoningEffort != "none" {
+			return fmt.Errorf("%s.reasoning_effort currently supports only none: %q", provider, c.ReasoningEffort)
+		}
+		if provider == AgentTypeDeepSeek && cfg.DeepSeek.BaseURL != "" {
+			u, err := url.Parse(cfg.DeepSeek.BaseURL)
+			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
+				return fmt.Errorf("deepseek.base_url must be an absolute HTTP(S) URL without credentials, query or fragment")
+			}
+		}
 		return nil
 	}
-	if _, err := parseOpenAITimeout(cfg.OpenAI.Timeout); err != nil {
-		return err
+	resolve := func(cfg Config, base ResolvedConfig) (ResolvedConfig, error) {
+		c := block(cfg)
+		if c == nil {
+			return ResolvedConfig{}, fmt.Errorf("%s block is required", provider)
+		}
+		base.Type = provider
+		base.APIKey = c.APIKey
+		base.Model = c.Model
+		if provider == AgentTypeDeepSeek {
+			base.BaseURL = cfg.DeepSeek.BaseURL
+		}
+		timeout, err := parseHostedTimeout(provider, c.Timeout)
+		if err != nil {
+			return ResolvedConfig{}, err
+		}
+		base.Timeout = timeout
+		base.ReasoningEffort = c.ReasoningEffort
+		return base, nil
 	}
-	switch cfg.OpenAI.ReasoningEffort {
-	case "", "none":
-		return nil
-	default:
-		return fmt.Errorf("openai.reasoning_effort currently supports only none: %q", cfg.OpenAI.ReasoningEffort)
+	driver := newHostedDriver(provider, block, validate, resolve)
+	if provider == AgentTypeOpenAI {
+		// Version 1 sent DeepSeek's thinking field for reasoning_effort: none.
+		driver.descriptor.ContractVersion = 2
 	}
+	return driver
 }
 
 func newPoolDriver() driverRegistration {
@@ -555,22 +595,6 @@ func newPoolDriver() driverRegistration {
 			return base, nil
 		},
 	}
-}
-
-func resolveOpenAI(cfg Config, base ResolvedConfig) (ResolvedConfig, error) {
-	if cfg.OpenAI == nil {
-		return ResolvedConfig{}, fmt.Errorf("openai block is required")
-	}
-	base.Type = AgentTypeOpenAI
-	base.APIKey = cfg.OpenAI.APIKey
-	base.Model = cfg.OpenAI.Model
-	timeout, err := parseOpenAITimeout(cfg.OpenAI.Timeout)
-	if err != nil {
-		return ResolvedConfig{}, err
-	}
-	base.Timeout = timeout
-	base.ReasoningEffort = cfg.OpenAI.ReasoningEffort
-	return base, nil
 }
 
 func resolveAIStudio(cfg Config, base ResolvedConfig) (ResolvedConfig, error) {

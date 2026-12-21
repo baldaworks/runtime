@@ -12,7 +12,7 @@ import (
 
 func TestBuiltinDriverRegistryDescriptorsAndAliases(t *testing.T) {
 	descriptors := BuiltinDriverRegistry().Descriptors()
-	if got, want := len(descriptors), 12; got != want {
+	if got, want := len(descriptors), 13; got != want {
 		t.Fatalf("descriptor count = %d, want %d", got, want)
 	}
 	seen := make(map[string]struct{}, len(descriptors))

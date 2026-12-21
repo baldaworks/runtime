@@ -92,46 +92,32 @@ func (s staticMCPToolset) Tools(agent.ReadonlyContext) ([]tool.Tool, error) {
 	return []tool.Tool{s.tool}, nil
 }
 
-// The server can stall both the RPC and its detached cancellation notification.
-// The owner retains exactly one SDK worker until the cancellation tail drains.
+// The SDK sends cancellation notifications asynchronously. Stall the actual
+// discovery worker so the test controls when the operation slot is released.
+type drainingToolset struct {
+	staticMCPToolset
+	calls     atomic.Int32
+	cancelled chan struct{}
+	release   chan struct{}
+}
+
+func (s *drainingToolset) Tools(ctx agent.ReadonlyContext) ([]tool.Tool, error) {
+	if s.calls.Add(1) == 1 {
+		<-ctx.Done()
+		close(s.cancelled)
+		<-s.release
+		return nil, ctx.Err()
+	}
+	return s.staticMCPToolset.Tools(ctx)
+}
+
 func TestMCPCancellationTailRetainsSlotAndBoundsWaiters(t *testing.T) {
-	release := make(chan struct{})
-	cancellation := make(chan struct{})
-	var observed sync.Once
-	var requests atomic.Int32
-	peer := mcp.NewServer(&mcp.Implementation{Name: "deadline", Version: "1"}, nil)
-	addLifecycleTool(peer, nil)
-	normal := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return peer }, nil)
-	var stalled atomic.Bool
-	stalled.Store(true)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		if !stalled.Load() {
-			normal.ServeHTTP(w, r)
-			return
-		}
-		var msg struct {
-			Method string `json:"method"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&msg)
-		if msg.Method == cancellationMethod {
-			observed.Do(func() { close(cancellation) })
-		}
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-		w.WriteHeader(http.StatusAccepted)
-	}))
-	defer srv.Close()
-	owned := &ownedMCPTransport{Transport: &mcp.StreamableClientTransport{Endpoint: srv.URL}}
-	ts, err := mcptoolset.New(mcptoolset.Config{Transport: owned})
-	if err != nil {
-		t.Fatal(err)
+	ts := &drainingToolset{
+		staticMCPToolset: staticMCPToolset{tool: &deadlineFixtureTool{}},
+		cancelled:        make(chan struct{}), release: make(chan struct{}),
 	}
 	bounded := newBoundedMCPToolset(ts, 35*time.Millisecond, time.Second)
-	owned.operations = bounded
-	defer func() { _ = owned.Close() }()
+	release := ts.release
 	defer close(release)
 	caller, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
@@ -139,20 +125,19 @@ func TestMCPCancellationTailRetainsSlotAndBoundsWaiters(t *testing.T) {
 		t.Fatalf("initial deadline=%v", err)
 	}
 	select {
-	case <-cancellation:
+	case <-ts.cancelled:
 	case <-caller.Done():
-		t.Fatal("SDK cancellation notification not observed")
+		t.Fatal("worker did not observe cancellation")
 	}
-	before := requests.Load()
+	before := ts.calls.Load()
 	for range 3 {
 		if _, err := bounded.Tools(lifecycleToolContext{ctx: caller}); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("waiting invocation=%v", err)
 		}
 	}
-	if got := requests.Load(); got != before {
+	if got := ts.calls.Load(); got != before {
 		t.Fatalf("waiters started new SDK work: %d -> %d", before, got)
 	}
-	stalled.Store(false)
 	// Let the owner drain. No later invocation is issued until the worker ends.
 	release <- struct{}{}
 	bounded.mu.Lock()
@@ -163,12 +148,6 @@ func TestMCPCancellationTailRetainsSlotAndBoundsWaiters(t *testing.T) {
 	case <-caller.Done():
 		t.Fatal("SDK worker did not drain")
 	}
-	// The slot contract ends when the worker drains. Use an in-memory toolset to
-	// prove the next operation starts without coupling that assertion to the
-	// duration of a second HTTP initialize handshake.
-	bounded.Toolset = staticMCPToolset{tool: &deadlineFixtureTool{run: func(agent.Context) (map[string]any, error) {
-		return nil, nil
-	}}}
 	tools, err := bounded.Tools(lifecycleToolContext{ctx: caller})
 	if err != nil || len(tools) != 1 {
 		t.Fatalf("later fresh operation=%v,%v", tools, err)

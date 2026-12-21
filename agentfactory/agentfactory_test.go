@@ -1150,3 +1150,5 @@ func TestValidatePoolMembers_AcceptsMixedACPAndHostedProviders(t *testing.T) {
 		t.Fatalf("pool members = %#v, want codex then openai", members)
 	}
 }
+
+func (fakeHostedModel) Capabilities() model.Capabilities { return model.Capabilities{} }

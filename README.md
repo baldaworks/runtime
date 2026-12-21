@@ -38,29 +38,50 @@ go get github.com/baldaworks/runtime/v2
 
 ## Usage
 
-### OpenAI-compatible request options
+### OpenAI and DeepSeek request options
 
-OpenAI-compatible providers use a 30-second HTTP request timeout by default. Set
-`runtime.providers.<name>.openai.timeout` to a positive Go duration when a
-provider needs longer requests:
+The `openai` provider uses Go ADK's `openaimodel` with Chat Completions.
+Set `OPENAI_BASE_URL` before constructing the model to select a compatible
+endpoint. The adapter keeps one HTTP attempt per call and forwards streaming
+and structured response schemas to ADK. Endpoint support varies. Tool names
+outside the OpenAI format get stable aliases in declarations, tool choices
+and history. The runtime restores original names before tool dispatch.
+ADK expects tool arguments encoded as a JSON object and serializes tool
+results as JSON. Providers that double-encode arguments need to normalize
+them at the endpoint.
+
+The `aistudio` provider uses ADK's Gemini model and initializes the client on
+first execution. Custom models passed to `hostedagent.New` must implement
+`model.LLM.Capabilities()` with ADK v2.11.0 (Go 1.26.12 or later).
+
+Both drivers default to a 30-second timeout per HTTP request. Set a positive
+Go duration in the provider block to override it.
 
 ```yaml
 runtime:
   providers:
     deepseek:
-      type: openai
-      openai:
+      type: deepseek
+      deepseek:
         api_key: ${DEEPSEEK_API_KEY}
         model: deepseek-v4-pro
         timeout: 180s
         reasoning_effort: none
 ```
 
-`reasoning_effort` is the same config field name used by ACP providers. For
-OpenAI-compatible providers, only `none` is currently supported; it sends
-`thinking.type=disabled` on the wire. The field is omitted by default. Set it
-only for providers that accept `thinking.type`. Higher effort levels require
-reasoning content to survive tool-call turns.
+DeepSeek defaults to `https://api.deepseek.com`. Set `deepseek.base_url` to
+an HTTP(S) proxy base URL if needed. The client appends `/chat/completions`.
+The DeepSeek driver ignores `OPENAI_BASE_URL`.
+
+Both drivers accept only `none` as an explicit reasoning effort. Omitting
+the option leaves the provider default in effect. Use `none` with DeepSeek
+tools to send `thinking.type=disabled`. ADK Chat Completions does not replay
+the reasoning content required by DeepSeek for tool calls in thinking mode.
+
+**Breaking change.** The `openai` driver now sends `reasoning_effort=none`
+when configured. For existing DeepSeek configurations, change both the type
+and the configuration block from `openai` to `deepseek`. Move any proxy URL
+from `OPENAI_BASE_URL` to `deepseek.base_url`.
 
 ### Validate runtime settings
 
@@ -155,7 +176,7 @@ model. A non-nil value is trimmed and must remain non-empty; it replaces only
 model selection. Blank values and provider families that cannot honor the
 override fail before MCP, client, process, or provider resources are created.
 The factory copies the value. ACP maps it to the semantic Model descriptor via
-`DesiredModel`; hosted OpenAI and AI Studio use it as their local selection.
+`DesiredModel`; hosted OpenAI, DeepSeek and AI Studio use it as their local selection.
 `BuildProduct` keeps ACP initialization invocation-lazy, and hosted construction
 does not contact the provider. AI Studio client and credential initialization
 is deferred to its first model execution.
