@@ -21,6 +21,7 @@ type hostedRecipe struct {
 	driverType                 string
 	systemInstructions         string
 	apiKey                     string
+	baseURL                    string
 	model                      string
 	timeout                    time.Duration
 	reasoningEffort            string
@@ -52,7 +53,7 @@ func hostedControlForConstruction(
 	create constructor,
 	availabilityIndependentMCP bool,
 ) agentproduct.SessionControl {
-	if cfg.Type != agentconfig.AgentTypeOpenAI && cfg.Type != agentconfig.AgentTypeAIStudio {
+	if !agentconfig.IsHostedType(cfg.Type) {
 		return nil
 	}
 	return &hostedSessionControl{recipe: hostedRecipe{
@@ -61,6 +62,7 @@ func hostedControlForConstruction(
 		driverType:                 cfg.DriverType,
 		systemInstructions:         cfg.SystemInstructions,
 		apiKey:                     cfg.APIKey,
+		baseURL:                    cfg.BaseURL,
 		model:                      cfg.Model,
 		timeout:                    cfg.Timeout,
 		reasoningEffort:            cfg.ReasoningEffort,
@@ -115,7 +117,7 @@ func (*hostedSessionControl) FastForward(context.Context, session.Session, agent
 
 func (r hostedRecipe) validateModel(model string) error {
 	switch r.providerType {
-	case agentconfig.AgentTypeOpenAI:
+	case agentconfig.AgentTypeOpenAI, agentconfig.AgentTypeDeepSeek:
 		return hostedagent.ValidateOpenAIModelOptions(r.apiKey, model, hostedagent.OpenAIModelOptions{
 			Timeout: r.timeout, ReasoningEffort: r.reasoningEffort,
 		})
@@ -136,6 +138,7 @@ func (r hostedRecipe) buildCandidate(ctx context.Context, model string) (*agentp
 		Type:               r.providerType,
 		SystemInstructions: r.systemInstructions,
 		APIKey:             r.apiKey,
+		BaseURL:            r.baseURL,
 		Model:              model,
 		Timeout:            r.timeout,
 		ReasoningEffort:    r.reasoningEffort,

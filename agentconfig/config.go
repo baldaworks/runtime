@@ -122,6 +122,12 @@ type LocalAPIConfig struct {
 	ReasoningEffort string `json:"reasoning_effort,omitempty" yaml:"reasoning_effort,omitempty" mapstructure:"reasoning_effort" validate:"omitempty,oneof=none"`
 }
 
+// DeepSeekConfig selects a DeepSeek Chat Completions endpoint.
+type DeepSeekConfig struct {
+	LocalAPIConfig `yaml:",inline" mapstructure:",squash"`
+	BaseURL        string `json:"base_url,omitempty" yaml:"base_url,omitempty" mapstructure:"base_url"`
+}
+
 // PoolConfig is the pool runtime configuration block.
 type PoolConfig struct {
 	// Members lists provider IDs in ordered failover order.
@@ -165,6 +171,8 @@ type Config struct {
 	AntigravityACP *ACPConfig `json:"antigravity_acp,omitempty" yaml:"antigravity_acp,omitempty" mapstructure:"antigravity_acp"`
 	// OpenAI configures a local OpenAI-backed hosted agent.
 	OpenAI *LocalAPIConfig `json:"openai,omitempty"         yaml:"openai,omitempty"          mapstructure:"openai"`
+	// DeepSeek configures a DeepSeek hosted agent.
+	DeepSeek *DeepSeekConfig `json:"deepseek,omitempty" yaml:"deepseek,omitempty" mapstructure:"deepseek"`
 	// AIStudio configures a local Google AI Studio-backed hosted agent.
 	AIStudio *LocalAPIConfig `json:"aistudio,omitempty"       yaml:"aistudio,omitempty"        mapstructure:"aistudio"`
 	// PoolConfig configures an ordered failover pool.
@@ -196,6 +204,8 @@ type ResolvedConfig struct {
 	Environment EnvironmentPolicy
 	// RegistryID is the normalized external ACP Registry identifier.
 	RegistryID string
+	// BaseURL overrides the hosted driver's default endpoint.
+	BaseURL string
 	// APIKey is the resolved hosted-provider credential.
 	APIKey string
 	// Model is the resolved runtime model identifier.
@@ -354,6 +364,8 @@ const (
 	AgentTypeAntigravityACP = "antigravity_acp"
 	// AgentTypeOpenAI is the type for local OpenAI-backed providers.
 	AgentTypeOpenAI = "openai"
+	// AgentTypeDeepSeek is the DeepSeek Chat Completions driver.
+	AgentTypeDeepSeek = "deepseek"
 	// AgentTypeAIStudio is the type for local Google AI Studio-backed providers.
 	AgentTypeAIStudio = "aistudio"
 	// AgentTypePool is the pool type with ordered failover.
@@ -375,6 +387,12 @@ func IsValidAgentType(agentType string) bool {
 func IsPoolType(agentType string) bool {
 	driver, ok := BuiltinDriverRegistry().Lookup(agentType)
 	return ok && driver.Class == DriverClassPool
+}
+
+// IsHostedType reports whether a type uses a hosted model.
+func IsHostedType(agentType string) bool {
+	driver, ok := BuiltinDriverRegistry().Lookup(agentType)
+	return ok && driver.Class == DriverClassHosted && !driver.Deprecated
 }
 
 // IsACPType reports whether an agent type uses the ACP runtime.
@@ -642,13 +660,13 @@ func validateAgentConfigSemantics(cfg Config) error {
 	return nil
 }
 
-func parseOpenAITimeout(value string) (time.Duration, error) {
+func parseHostedTimeout(provider, value string) (time.Duration, error) {
 	if value == "" {
 		return 0, nil
 	}
 	timeout, err := time.ParseDuration(value)
 	if err != nil || timeout <= 0 {
-		return 0, fmt.Errorf("openai.timeout must be a positive duration: %q", value)
+		return 0, fmt.Errorf("%s.timeout must be a positive duration: %q", provider, value)
 	}
 	return timeout, nil
 }

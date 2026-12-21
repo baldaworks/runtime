@@ -98,8 +98,8 @@ func TestDeepSeekToolRoundTrip(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"done"}}]}`)
 	}))
 	defer srv.Close()
-	t.Setenv("OPENAI_BASE_URL", srv.URL+"/v1")
-	m, err := NewOpenAIModelWithOptions("test-key", "deepseek-v4-pro", OpenAIModelOptions{ReasoningEffort: "none"})
+	t.Setenv("OPENAI_BASE_URL", "http://127.0.0.1:1")
+	m, err := NewDeepSeekModel("test-key", "deepseek-v4-pro", srv.URL+"/v1", OpenAIModelOptions{ReasoningEffort: "none"})
 	if err != nil {
 		t.Fatal(err)
 	}

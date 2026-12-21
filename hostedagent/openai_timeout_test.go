@@ -37,25 +37,42 @@ func TestOpenAIModelTimeout(t *testing.T) {
 }
 
 func TestOpenAIModelReasoningEffortWire(t *testing.T) {
+	t.Setenv("OPENAI_BASE_URL", "https://openai.example/v1")
 	for _, tc := range []struct {
+		deepSeek        bool
 		reasoningEffort string
-		want            bool
-	}{
-		{reasoningEffort: "", want: false},
-		{reasoningEffort: "none", want: true},
-	} {
-		m, err := NewOpenAIModelWithOptions("key", "deepseek-v4-pro", OpenAIModelOptions{ReasoningEffort: tc.reasoningEffort})
+	}{{false, ""}, {false, reasoningEffortNone}, {true, ""}, {true, reasoningEffortNone}} {
+		var m *OpenAIModel
+		var err error
+		opts := OpenAIModelOptions{ReasoningEffort: tc.reasoningEffort}
+		endpoint := "https://openai.example/v1/chat/completions"
+		if tc.deepSeek {
+			endpoint = "https://api.deepseek.com/chat/completions"
+			m, err = NewDeepSeekModel("key", "deepseek-v4-pro", "", opts)
+		} else {
+			m, err = NewOpenAIModelWithOptions("key", "test-model", opts)
+		}
 		if err != nil {
 			t.Fatal(err)
+		}
+		if got := m.Capabilities().AcceptsOutputSchemaAndTools; got == tc.deepSeek {
+			t.Fatalf("deepseek=%t: native schema with tools=%t", tc.deepSeek, got)
 		}
 		m.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			var payload map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 				return nil, err
 			}
-			thinking, present := payload["thinking"].(map[string]any)
-			if present != tc.want || (present && thinking["type"] != "disabled") {
-				t.Errorf("thinking payload = %v; effort %q", payload["thinking"], tc.reasoningEffort)
+			if r.URL.String() != endpoint {
+				t.Errorf("got URL %s, want %s", r.URL, endpoint)
+			}
+			thinking, hasThinking := payload["thinking"].(map[string]any)
+			effort, hasEffort := payload["reasoning_effort"]
+			wantThinking := tc.deepSeek && tc.reasoningEffort == reasoningEffortNone
+			wantEffort := !tc.deepSeek && tc.reasoningEffort == reasoningEffortNone
+			if hasThinking != wantThinking || hasEffort != wantEffort ||
+				(hasThinking && thinking["type"] != "disabled") || (hasEffort && effort != reasoningEffortNone) {
+				t.Errorf("provider options %+v: unexpected payload %v", tc, payload)
 			}
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"role":"assistant","content":"ok"}}]}`)), Header: http.Header{"Content-Type": {"application/json"}}, Request: r}, nil
 		})
