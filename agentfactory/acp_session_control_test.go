@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/baldaworks/runtime/v2/agentproduct"
-	acpagent "github.com/normahq/go-adk-acpagent/v2"
+	acpagent "github.com/metalagman/go-adk-acpagent/v2"
 	"google.golang.org/adk/v2/session"
 )
 

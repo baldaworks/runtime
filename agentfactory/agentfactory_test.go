@@ -20,7 +20,7 @@ import (
 	"github.com/baldaworks/runtime/v2/sessionstate"
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/normahq/go-adk-acpagent/v2"
+	"github.com/metalagman/go-adk-acpagent/v2"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"

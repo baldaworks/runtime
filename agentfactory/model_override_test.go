@@ -14,7 +14,7 @@ import (
 	"github.com/baldaworks/runtime/v2/agentconfig"
 	"github.com/baldaworks/runtime/v2/hostedagent"
 	"github.com/baldaworks/runtime/v2/mcpregistry"
-	acpagent "github.com/normahq/go-adk-acpagent/v2"
+	acpagent "github.com/metalagman/go-adk-acpagent/v2"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
 )

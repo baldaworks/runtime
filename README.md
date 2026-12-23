@@ -219,7 +219,7 @@ must be authenticated with `grok login` or `XAI_API_KEY`.
 provider type, or configure Gemini explicitly through `generic_acp` if you need
 a custom ACP command path.
 
-Direct ACP agent construction lives in `github.com/normahq/go-adk-acpagent/v2`.
+Direct ACP agent construction lives in `github.com/metalagman/go-adk-acpagent/v2`.
 Runtime v2 uses that package internally through `agentfactory`.
 
 ## Migration Notes
@@ -228,7 +228,7 @@ Runtime v2 uses that package internally through `agentfactory`.
 - `github.com/normahq/runtime/...` imports move to `github.com/baldaworks/runtime/v2/...`.
 - `github.com/normahq/norma/pkg/runtime/...` imports move to `github.com/baldaworks/runtime/v2/...`.
 - ADK imports must use `google.golang.org/adk/v2/...`.
-- The old `github.com/normahq/runtime/acpagent` package is removed; use `github.com/normahq/go-adk-acpagent/v2`.
+- The old `github.com/normahq/runtime/acpagent` package is removed; use `github.com/metalagman/go-adk-acpagent/v2`.
 - The old `providererror` package is removed.
 - `agentconfig.MCPServerConfig` gained `DedupKey` and `DedupPreferred`. Both are
   additive and default to off. They replace the earlier behaviour where the

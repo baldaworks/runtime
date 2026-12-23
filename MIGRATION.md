@@ -8,7 +8,7 @@
 - `github.com/normahq/norma/pkg/runtime/...` -> `github.com/baldaworks/runtime/v2/...`
 - `github.com/normahq/runtime/...` -> `github.com/baldaworks/runtime/v2/...`
 - `google.golang.org/adk/...` -> `google.golang.org/adk/v2/...`
-- `github.com/normahq/runtime/acpagent` was removed; use `github.com/normahq/go-adk-acpagent/v2` directly.
+- `github.com/normahq/runtime/acpagent` was removed; use `github.com/metalagman/go-adk-acpagent/v2` directly.
 - `providererror` was removed.
 
 ## Local Consumer Audit

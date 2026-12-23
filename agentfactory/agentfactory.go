@@ -23,7 +23,7 @@ import (
 	"github.com/baldaworks/runtime/v2/sessionstate"
 	"github.com/go-playground/validator/v10"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/normahq/go-adk-acpagent/v2"
+	"github.com/metalagman/go-adk-acpagent/v2"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/tool"

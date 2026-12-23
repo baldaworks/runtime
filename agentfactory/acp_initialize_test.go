@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/baldaworks/runtime/v2/agentconfig"
-	"github.com/normahq/go-adk-acpagent/v2"
+	"github.com/metalagman/go-adk-acpagent/v2"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
 	runnerpkg "google.golang.org/adk/v2/runner"
@@ -135,12 +135,16 @@ func fixtureTurn(t *testing.T, ctx context.Context, built agent.Agent) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, err := range runner.Run(ctx, "u", created.Session.ID(), genai.NewContentFromText("hello", genai.RoleUser), agent.RunConfig{}) {
+	var turnErr error
+	for ev, err := range runner.Run(ctx, "u", created.Session.ID(), genai.NewContentFromText("hello", genai.RoleUser), agent.RunConfig{}) {
 		if err != nil {
 			return err
 		}
+		if ev != nil && ev.ErrorCode != "" {
+			turnErr = errors.New(ev.ErrorCode + ": " + ev.ErrorMessage)
+		}
 	}
-	return nil
+	return turnErr
 }
 
 func TestACPInitializeSlowFirstTurnAndWarmReuse(t *testing.T) {
@@ -203,7 +207,7 @@ func TestACPInitializeOwnBudgetEagerAndLazy(t *testing.T) {
 func TestACPInitializeDoesNotWidenAttachment(t *testing.T) {
 	built, _ := initializeFixture(t, "", "session/new", 60*time.Second, true, false)
 	start := time.Now()
-	if err := fixtureTurn(t, t.Context(), built); !errors.Is(err, context.DeadlineExceeded) {
+	if err := fixtureTurn(t, t.Context(), built); err == nil || !strings.Contains(err.Error(), "acp_session_attachment_indeterminate") {
 		t.Fatalf("attachment error = %v", err)
 	}
 	if elapsed := time.Since(start); elapsed < 9*time.Second || elapsed > 12*time.Second {
