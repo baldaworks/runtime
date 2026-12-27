@@ -21,6 +21,31 @@ tasks:
     cmds:
       - go test -race ./...
 
+  test:consumer:
+    desc: Exercise the public ACP API from a fresh module against this checkout or a published VERSION
+    env:
+      GOWORK: 'off'
+      RUNTIME_VERSION: '{{.VERSION | default ""}}'
+    cmds:
+      - |
+        set -eu
+        checkout=$PWD
+        export GOTOOLCHAIN=$(go env GOVERSION)
+        module=github.com/baldaworks/runtime/v2
+        consumer=$(mktemp -d)
+        trap 'rm -rf "$consumer"' EXIT
+        cp testdata/consumer/consumer_test.go "$consumer/"
+        cd "$consumer"
+        go mod init example.org/acp-consumer
+        if [ -z "$RUNTIME_VERSION" ]; then
+          go mod edit -replace="$module=$checkout"
+          RUNTIME_VERSION=v2.0.0
+        fi
+        go mod edit -require="$module@$RUNTIME_VERSION"
+        go test -mod=mod -count=1 -timeout=30s -v .
+        go list -m "$module" github.com/metalagman/go-adk-acpagent/v2 github.com/metalagman/go-adk-acpagent/v3 google.golang.org/adk/v2 google.golang.org/genai
+        test "$(go list -m -f '{{"{{.Version}}"}}' "$module")" = "$RUNTIME_VERSION"
+
   lint:
     desc: Run golangci-lint
     cmds:

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -48,6 +49,11 @@ type BuildRequest struct {
 	ReasoningEffort string `json:"reasoning_effort,omitempty" validate:"omitempty,oneof=minimal low medium high xhigh"`
 	// WorkingDirectory is the session working directory for the built agent.
 	WorkingDirectory string `json:"working_directory" validate:"required,min=1"`
+	// ACPDial opens one stream per attempt for this ACP provider only. When
+	// set, WorkingDirectory must be absolute on the agent host. Local commands,
+	// environment and MCP bindings are skipped. The dial context governs startup
+	// only. Close must interrupt pending reads and writes.
+	ACPDial acpagent.DialFunc `json:"-"`
 	// MCPServerIDs overrides provider-level MCP server references for this build.
 	MCPServerIDs []string `json:"mcp_server_ids,omitempty"`
 	// OutputKey stores the final visible model output in session state for this invocation.
@@ -102,6 +108,9 @@ func (r BuildRequest) Validate() error {
 	}
 	if r.WorkingDirectory != "" && strings.TrimSpace(r.WorkingDirectory) == "" {
 		errs = append(errs, "working_directory is required")
+	}
+	if r.ACPDial != nil && (!path.IsAbs(r.WorkingDirectory) || strings.ContainsRune(r.WorkingDirectory, '\x00')) {
+		errs = append(errs, "working_directory must be an absolute path on the agent host")
 	}
 	if len(errs) == 0 {
 		return nil
@@ -281,13 +290,19 @@ func (f *Factory) build(ctx context.Context, req BuildRequest, withControl bool)
 		req.ModelOverride = &override
 	}
 	req.AgentID = strings.TrimSpace(req.AgentID)
-	req.WorkingDirectory = strings.TrimSpace(req.WorkingDirectory)
 
 	schemaCfg, ok := f.registry[req.AgentID]
 	if !ok {
 		return construction{}, fmt.Errorf("agent %q not found or unsupported", req.AgentID)
 	}
-	cfg, err := agentconfig.NormalizeConfig(schemaCfg, f.executablePath)
+	var cfg agentconfig.ResolvedConfig
+	var err error
+	if req.ACPDial != nil {
+		cfg, err = agentconfig.NormalizeACPStreamConfig(schemaCfg)
+	} else {
+		req.WorkingDirectory = strings.TrimSpace(req.WorkingDirectory)
+		cfg, err = agentconfig.NormalizeConfig(schemaCfg, f.executablePath)
+	}
 	if err != nil {
 		return construction{}, fmt.Errorf("normalize agent %q: %w", req.AgentID, err)
 	}
@@ -306,19 +321,20 @@ func (f *Factory) build(ctx context.Context, req BuildRequest, withControl bool)
 		req.deferProviderInit = true
 	}
 
-	mcpServerIDs := cfg.MCPServers
-	if req.MCPServerIDs != nil {
-		mcpServerIDs = req.MCPServerIDs
-	}
-
-	resolvedMCP, err := f.resolveMCPServers(req.AgentID, mcpServerIDs)
-	if err != nil {
-		return construction{}, err
-	}
-
-	resolvedMCP, err = selectMCPServers(resolvedMCP)
-	if err != nil {
-		return construction{}, err
+	var resolvedMCP map[string]agentconfig.MCPServerConfig
+	if req.ACPDial == nil {
+		mcpServerIDs := cfg.MCPServers
+		if req.MCPServerIDs != nil {
+			mcpServerIDs = req.MCPServerIDs
+		}
+		resolvedMCP, err = f.resolveMCPServers(req.AgentID, mcpServerIDs)
+		if err != nil {
+			return construction{}, err
+		}
+		resolvedMCP, err = selectMCPServers(resolvedMCP)
+		if err != nil {
+			return construction{}, err
+		}
 	}
 
 	ag, err := create(ctx, cfg, req, f, resolvedMCP)
@@ -775,12 +791,16 @@ var acpConstructor = func(ctx context.Context, cfg agentconfig.ResolvedConfig, r
 	if f.availabilityIndependentMCP {
 		setupTimeout = mcpSetupTimeout
 	}
-	cmd, err := f.localACPCommand(cfg, req.WorkingDirectory)
-	if err != nil {
-		return nil, err
+	dial, cwd := req.ACPDial, req.WorkingDirectory
+	if dial == nil {
+		cmd, err := f.localACPCommand(cfg, cwd)
+		if err != nil {
+			return nil, err
+		}
+		dial, cwd = cmd.Dial, cmd.Dir
 	}
 	return newACPAgent(ctx, acpagent.Config{
-		Dial:               cmd.Dial,
+		Dial:               dial,
 		LazyInitialization: f.availabilityIndependentMCP || req.deferProviderInit,
 		SetupTimeout:       setupTimeout,
 		InitializeTimeout:  f.acpInitializeTimeout,
@@ -791,7 +811,7 @@ var acpConstructor = func(ctx context.Context, cfg agentconfig.ResolvedConfig, r
 		DesiredModel:      cloneOptionalString(req.ModelOverride),
 		Instruction:       effectiveInstruction(req, cfg),
 		GlobalInstruction: effectiveGlobalInstruction(req),
-		WorkingDir:        cmd.Dir,
+		WorkingDir:        cwd,
 		ReasoningEffort:   reasoningEffort,
 		PermissionHandler: f.permissionHandler,
 		Logger:            slog.Default().With("component", "runtime.agentfactory.acp"),

@@ -230,6 +230,30 @@ Use `WithPermissionHandlerV3` for native v3 callbacks. The existing
 Both options configure the same callback. The last one wins.
 See the [ACP upgrade notes](MIGRATION.md#upgrading-acp-sessions) before upgrading a persistent session store.
 
+### Supply an ACP stream
+
+Set `BuildRequest.ACPDial` on a single ACP build to open a stream on demand.
+The dialer is local to the request and excluded from JSON. A nil dialer keeps
+the local subprocess path. Pools and hosted agents reject the option.
+
+Provide an absolute POSIX `WorkingDirectory` on the agent host. Runtime
+passes it through unchanged, without a local filesystem check. The ADK
+session's `cwd` key takes precedence over this default. The caller must keep
+that key in the same filesystem as the agent. The caller also owns credentials,
+host verification and selection of the remote process. Runtime skips local
+commands, environment, MCP configuration and request MCP overrides. Enforce
+any required tool policy before building the agent.
+
+For a stream-only build, `generic_acp` with an empty `GenericACP` block works
+without a command. Configuration validation and `Factory.ValidateAgent` still
+check the local provider recipe. Existing ACP session settings, permissions,
+model overrides and exact-session control apply to both transports.
+
+Return a new full-duplex stream per dial attempt. Its lifetime extends beyond
+the opening context. Clean up on dial failure, and make `Close` interrupt
+both reads and writes. The runtime takes ownership on success. A failed dial
+returns an error without trying a local command.
+
 ## Migration Notes
 
 - `github.com/normahq/runtime/v2/...` imports move to `github.com/baldaworks/runtime/v2/...`.
