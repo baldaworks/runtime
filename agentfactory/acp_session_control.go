@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/baldaworks/runtime/v2/agentproduct"
-	acpagent "github.com/metalagman/go-adk-acpagent/v2"
+	acpagent "github.com/metalagman/go-adk-acpagent/v3"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/session"
 )
@@ -138,17 +138,19 @@ func mapACPReason(code string) agentproduct.Reason {
 		return agentproduct.ReasonInvalidSession
 	case "invalid_state", "stale_snapshot":
 		return agentproduct.ReasonBindingMismatch
+	case "descriptor_invalid":
+		return agentproduct.ReasonInvalidResult
 	case "unknown_model":
 		return agentproduct.ReasonInvalidModel
 	case "busy":
 		return agentproduct.ReasonActiveWork
 	case "request_rejected", "not_applied":
 		return agentproduct.ReasonProviderReject
-	case "response_uncertain", "invalid_response", "state_write_failed":
+	case "response_uncertain", "invalid_response", "state_write_failed", "attach_failed", "configuration_failed":
 		return agentproduct.ReasonUncertain
 	case "closed":
 		return agentproduct.ReasonClosed
-	case "attachment_unavailable", "resume_unsupported", "unknown_session", "model_control_unavailable", "method_unsupported":
+	case "attachment_unavailable", "resume_unsupported", "unknown_session", "model_control_unavailable", "method_unsupported", "model_unavailable":
 		return agentproduct.ReasonUnavailable
 	default:
 		return agentproduct.ReasonPreDispatch

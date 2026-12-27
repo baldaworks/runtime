@@ -1,6 +1,16 @@
 version: "3"
 
 tasks:
+  tidy:
+    desc: Reconcile module requirements and checksums
+    cmds:
+      - go mod tidy
+
+  fmt:
+    desc: Format Go source files
+    cmds:
+      - go fmt ./...
+
   test:
     desc: Run unit tests
     cmds:

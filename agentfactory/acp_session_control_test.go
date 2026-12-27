@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/baldaworks/runtime/v2/agentproduct"
-	acpagent "github.com/metalagman/go-adk-acpagent/v2"
+	acpagent "github.com/metalagman/go-adk-acpagent/v3"
 	"google.golang.org/adk/v2/session"
 )
 
@@ -54,6 +54,10 @@ func TestACPInspectMapping(t *testing.T) {
 		},
 		{name: "unavailable", input: acpagent.SessionControlSnapshot{Status: acpagent.SessionControlUnavailable, Code: "attachment_unavailable"}, status: agentproduct.ControlUnsupported, reason: agentproduct.ReasonUnavailable},
 		{name: "busy", input: acpagent.SessionControlSnapshot{Status: acpagent.SessionControlBusy, Code: "busy"}, status: agentproduct.ControlBusy, reason: agentproduct.ReasonActiveWork},
+		{name: "descriptor", input: acpagent.SessionControlSnapshot{Status: acpagent.SessionControlFailed, Code: "descriptor_invalid"}, status: agentproduct.ControlFailed, reason: agentproduct.ReasonInvalidResult},
+		{name: "model unavailable", input: acpagent.SessionControlSnapshot{Status: acpagent.SessionControlFailed, Code: "model_unavailable"}, status: agentproduct.ControlFailed, reason: agentproduct.ReasonUnavailable},
+		{name: "attachment", input: acpagent.SessionControlSnapshot{Status: acpagent.SessionControlFailed, Code: "attach_failed"}, status: agentproduct.ControlFailed, reason: agentproduct.ReasonUncertain},
+		{name: "configuration", input: acpagent.SessionControlSnapshot{Status: acpagent.SessionControlFailed, Code: "configuration_failed"}, status: agentproduct.ControlFailed, reason: agentproduct.ReasonUncertain},
 		{name: "failed", input: acpagent.SessionControlSnapshot{Status: acpagent.SessionControlFailed, Code: "invalid_state"}, status: agentproduct.ControlFailed, reason: agentproduct.ReasonBindingMismatch},
 		{name: "closed", input: acpagent.SessionControlSnapshot{Status: acpagent.SessionControlClosed, Code: "closed"}, status: agentproduct.ControlClosed, reason: agentproduct.ReasonClosed},
 	}

@@ -1,13 +1,14 @@
 package agentfactory
 
 import (
+	"context"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/metalagman/go-adk-acpagent/v3"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/metalagman/go-adk-acpagent/v2"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/tool"
@@ -444,7 +445,7 @@ func TestFactoryBuildACPDedup(t *testing.T) {
 	for _, conflict := range []bool{false, true} {
 		t.Run(map[bool]string{false: "preferred", true: "conflict"}[conflict], func(t *testing.T) {
 			var captured *acpagent.Config
-			newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) {
+			newACPAgent = func(_ context.Context, cfg acpagent.Config) (agent.Agent, error) {
 				captured = &cfg
 				return nil, nil
 			}

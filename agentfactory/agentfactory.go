@@ -22,8 +22,9 @@ import (
 	"github.com/baldaworks/runtime/v2/poolagent"
 	"github.com/baldaworks/runtime/v2/sessionstate"
 	"github.com/go-playground/validator/v10"
+	"github.com/metalagman/go-adk-acpagent/v3"
+	"github.com/metalagman/go-adk-acpagent/v3/stdio"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/metalagman/go-adk-acpagent/v2"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/tool"
@@ -34,7 +35,8 @@ import (
 type BuildRequest struct {
 	// AgentID selects a provider entry from the factory registry.
 	AgentID string `json:"agent_id" validate:"required,min=1"`
-	// Name overrides the runtime agent display name.
+	// Name defaults to AgentID. ACP uses it as the session identity, so keep it
+	// stable, non-secret and unique per backend within an ADK session.
 	Name string `json:"name,omitempty"`
 	// Description overrides the runtime agent description.
 	Description string `json:"description,omitempty"`
@@ -136,13 +138,6 @@ func WithAvailabilityIndependentMCP() Option {
 // providers are unaffected by a valid option.
 func WithACPInitializeTimeout(timeout time.Duration) Option {
 	return func(f *Factory) { f.acpInitializeTimeout = timeout }
-}
-
-// WithPermissionHandler configures a default ACP permission callback for all built agents.
-func WithPermissionHandler(handler acpagent.PermissionHandler) Option {
-	return func(f *Factory) {
-		f.permissionHandler = handler
-	}
 }
 
 // WithStderrWriter configures where ACP subprocess stderr is written.
@@ -694,8 +689,8 @@ var constructors = map[string]constructor{
 	agentconfig.AgentTypePool:       poolConstructor,
 }
 
-func newACPAgentDefault(cfg acpagent.Config) (agent.Agent, error) {
-	return acpagent.New(cfg)
+func newACPAgentDefault(ctx context.Context, cfg acpagent.Config) (agent.Agent, error) {
+	return acpagent.New(ctx, cfg)
 }
 
 func newHostedAgentDefault(cfg hostedagent.Config) (agent.Agent, error) {
@@ -767,9 +762,6 @@ var acpConstructor = func(ctx context.Context, cfg agentconfig.ResolvedConfig, r
 	if hasRequestTools(req) {
 		return nil, fmt.Errorf("%s agent does not support request tools", cfg.Type)
 	}
-	if len(cfg.Command) == 0 {
-		return nil, fmt.Errorf("generic_acp agent requires cmd")
-	}
 	schemaCfg, err := f.GetAgentConfig(req.AgentID)
 	if err != nil {
 		return nil, err
@@ -783,12 +775,12 @@ var acpConstructor = func(ctx context.Context, cfg agentconfig.ResolvedConfig, r
 	if f.availabilityIndependentMCP {
 		setupTimeout = mcpSetupTimeout
 	}
-	environment, err := cfg.Environment.Resolve(f.processEnvironment)
+	cmd, err := f.localACPCommand(cfg, req.WorkingDirectory)
 	if err != nil {
-		return nil, fmt.Errorf("resolve ACP process environment: %w", err)
+		return nil, err
 	}
-	return newACPAgent(acpagent.Config{
-		Context:            ctx,
+	return newACPAgent(ctx, acpagent.Config{
+		Dial:               cmd.Dial,
 		LazyInitialization: f.availabilityIndependentMCP || req.deferProviderInit,
 		SetupTimeout:       setupTimeout,
 		InitializeTimeout:  f.acpInitializeTimeout,
@@ -799,16 +791,33 @@ var acpConstructor = func(ctx context.Context, cfg agentconfig.ResolvedConfig, r
 		DesiredModel:      cloneOptionalString(req.ModelOverride),
 		Instruction:       effectiveInstruction(req, cfg),
 		GlobalInstruction: effectiveGlobalInstruction(req),
-		Command:           append([]string(nil), cfg.Command...),
-		Environment:       environment,
-		WorkingDir:        req.WorkingDirectory,
+		WorkingDir:        cmd.Dir,
 		ReasoningEffort:   reasoningEffort,
-		Stderr:            f.stderrWriter,
 		PermissionHandler: f.permissionHandler,
 		Logger:            slog.Default().With("component", "runtime.agentfactory.acp"),
 		MCPServers:        toRuntimeMCPServers(resolvedMCP),
 		OutputKey:         strings.TrimSpace(req.OutputKey),
 	})
+}
+
+func (f *Factory) localACPCommand(cfg agentconfig.ResolvedConfig, dir string) (stdio.Command, error) {
+	if len(cfg.Command) == 0 || strings.TrimSpace(cfg.Command[0]) == "" {
+		return stdio.Command{}, fmt.Errorf("generic_acp agent requires cmd")
+	}
+	cwd, err := normalizeSessionCWD(dir)
+	if err != nil {
+		return stdio.Command{}, err
+	}
+	env, err := cfg.Environment.Resolve(f.processEnvironment)
+	if err != nil {
+		return stdio.Command{}, fmt.Errorf("resolve ACP process environment: %w", err)
+	}
+	return stdio.Command{
+		Args:   append([]string(nil), cfg.Command...),
+		Dir:    cwd,
+		Env:    env,
+		Stderr: f.stderrWriter,
+	}, nil
 }
 
 func acpRecipeModel(req BuildRequest, cfg agentconfig.ResolvedConfig) string {

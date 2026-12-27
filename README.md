@@ -219,8 +219,16 @@ must be authenticated with `grok login` or `XAI_API_KEY`.
 provider type, or configure Gemini explicitly through `generic_acp` if you need
 a custom ACP command path.
 
-Direct ACP agent construction lives in `github.com/metalagman/go-adk-acpagent/v2`.
-Runtime v2 uses that package internally through `agentfactory`.
+Direct ACP agent construction lives in `github.com/metalagman/go-adk-acpagent/v3`.
+Runtime v2 uses that package internally through `agentfactory`. The factory
+resolves the local working directory to one absolute path for the subprocess
+and the default ACP session directory. Keep `BuildRequest.Name` stable and
+unique per backend in a session. An omitted name defaults to `AgentID`.
+
+Use `WithPermissionHandlerV3` for native v3 callbacks. The existing
+`WithPermissionHandler` accepts v2 callbacks through a compatibility adapter.
+Both options configure the same callback. The last one wins.
+See the [ACP upgrade notes](MIGRATION.md#upgrading-acp-sessions) before upgrading a persistent session store.
 
 ## Migration Notes
 
@@ -228,7 +236,7 @@ Runtime v2 uses that package internally through `agentfactory`.
 - `github.com/normahq/runtime/...` imports move to `github.com/baldaworks/runtime/v2/...`.
 - `github.com/normahq/norma/pkg/runtime/...` imports move to `github.com/baldaworks/runtime/v2/...`.
 - ADK imports must use `google.golang.org/adk/v2/...`.
-- The old `github.com/normahq/runtime/acpagent` package is removed; use `github.com/metalagman/go-adk-acpagent/v2`.
+- The old `github.com/normahq/runtime/acpagent` package is removed; use `github.com/metalagman/go-adk-acpagent/v3`.
 - The old `providererror` package is removed.
 - `agentconfig.MCPServerConfig` gained `DedupKey` and `DedupPreferred`. Both are
   additive and default to off. They replace the earlier behaviour where the

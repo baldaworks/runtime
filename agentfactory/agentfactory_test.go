@@ -19,8 +19,9 @@ import (
 	"github.com/baldaworks/runtime/v2/mcpregistry"
 	"github.com/baldaworks/runtime/v2/sessionstate"
 	acp "github.com/coder/acp-go-sdk"
+	"github.com/metalagman/go-adk-acpagent/v3"
+	"github.com/metalagman/go-adk-acpagent/v3/stdio"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/metalagman/go-adk-acpagent/v2"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
@@ -129,6 +130,14 @@ func TestAgentFactoryACPHelperProcess(t *testing.T) {
 		return
 	}
 
+	if os.Getenv("GO_AGENTFACTORY_CHECK_EXEC") == "1" {
+		dir, err := os.Getwd()
+		if err != nil || os.Getenv("GO_AGENTFACTORY_PRIVATE") != "" {
+			os.Exit(2)
+		}
+		_, _ = os.Stderr.WriteString(dir)
+	}
+
 	scanner := bufio.NewScanner(os.Stdin)
 	encoder := json.NewEncoder(os.Stdout)
 	for scanner.Scan() {
@@ -170,7 +179,15 @@ func TestAgentFactoryACPHelperProcess(t *testing.T) {
 			}
 		}
 		if req.Method == acp.AgentMethodSessionNew {
-			_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"sessionId": "factory-fixture"}})
+			result := map[string]any{
+				"sessionId": "factory-fixture",
+				"configOptions": []map[string]any{{
+					"id": "agent-model", "category": "model", "name": "Model", "type": "select",
+					"currentValue": "fixture-model",
+					"options":      []map[string]string{{"value": "fixture-model", "name": "Fixture"}},
+				}},
+			}
+			_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 			continue
 		}
 		if req.Method == acp.AgentMethodSessionPrompt {
@@ -200,18 +217,20 @@ func TestAgentFactoryACPHelperProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestFactoryBuild_NormalizesTemplatedACPCommand(t *testing.T) {
-	origNewACPAgent := newACPAgent
-	t.Cleanup(func() {
-		newACPAgent = origNewACPAgent
-	})
-
-	var capturedCommand []string
-	newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) {
-		capturedCommand = append([]string(nil), cfg.Command...)
-		return nil, nil
+func localFixtureCommand(t *testing.T, f *Factory, id string) stdio.Command {
+	t.Helper()
+	cfg, err := agentconfig.NormalizeConfig(f.registry[id], f.executablePath)
+	if err != nil {
+		t.Fatal(err)
 	}
+	cmd, err := f.localACPCommand(cfg, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cmd
+}
 
+func TestFactoryBuild_NormalizesTemplatedACPCommand(t *testing.T) {
 	agents := map[string]agentconfig.Config{
 		"test-acp": {
 			Type: agentconfig.AgentTypeGenericACP,
@@ -224,26 +243,12 @@ func TestFactoryBuild_NormalizesTemplatedACPCommand(t *testing.T) {
 	}
 	f := New(agents, mcpregistry.New(nil))
 
-	_, err := f.Build(context.Background(), BuildRequest{AgentID: "test-acp", WorkingDirectory: t.TempDir()})
-	if err != nil {
-		t.Fatalf("Build() error = %v", err)
-	}
+	capturedCommand := localFixtureCommand(t, f, "test-acp").Args
 	want := []string{"custom-acp", "--model", "gpt-5.4", "--trace", "--model=gpt-5.4"}
 	assert.Equal(t, want, capturedCommand)
 }
 
 func TestFactoryBuild_ResolvesACPEnvironmentFromFactorySnapshot(t *testing.T) {
-	origNewACPAgent := newACPAgent
-	t.Cleanup(func() {
-		newACPAgent = origNewACPAgent
-	})
-
-	var captured [][]string
-	newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) {
-		captured = append(captured, append([]string(nil), cfg.Environment...))
-		return nil, nil
-	}
-
 	base := []string{"ZED=base", "SHARED=base", "ALPHA=base"}
 	f := New(map[string]agentconfig.Config{
 		"acp": {
@@ -259,11 +264,9 @@ func TestFactoryBuild_ResolvesACPEnvironmentFromFactorySnapshot(t *testing.T) {
 	}, mcpregistry.New(nil), withProcessEnvironment(base))
 
 	base[0] = "ZED=mutated"
+	var captured [][]string
 	for range 2 {
-		_, err := f.Build(context.Background(), BuildRequest{AgentID: "acp", WorkingDirectory: t.TempDir()})
-		if err != nil {
-			t.Fatalf("Build() error = %v", err)
-		}
+		captured = append(captured, localFixtureCommand(t, f, "acp").Env)
 	}
 
 	want := []string{"ALPHA=base", "EMPTY=", "SHARED=override", "ZED=base"}
@@ -271,17 +274,6 @@ func TestFactoryBuild_ResolvesACPEnvironmentFromFactorySnapshot(t *testing.T) {
 }
 
 func TestFactoryBuild_ACPEnvironmentCanDisableInheritance(t *testing.T) {
-	origNewACPAgent := newACPAgent
-	t.Cleanup(func() {
-		newACPAgent = origNewACPAgent
-	})
-
-	var captured []string
-	newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) {
-		captured = cfg.Environment
-		return nil, nil
-	}
-
 	inherit := false
 	f := New(map[string]agentconfig.Config{
 		"acp": {
@@ -293,10 +285,7 @@ func TestFactoryBuild_ACPEnvironmentCanDisableInheritance(t *testing.T) {
 		},
 	}, mcpregistry.New(nil), withProcessEnvironment([]string{"SECRET=must-not-leak"}))
 
-	_, err := f.Build(context.Background(), BuildRequest{AgentID: "acp", WorkingDirectory: t.TempDir()})
-	if err != nil {
-		t.Fatalf("Build() error = %v", err)
-	}
+	captured := localFixtureCommand(t, f, "acp").Env
 	if captured == nil {
 		t.Fatal("ACP environment = nil, want explicit empty environment")
 	}
@@ -311,7 +300,7 @@ func TestFactoryBuild_PropagatesACPReasoningEffort(t *testing.T) {
 
 	var capturedReasoningEffort string
 	var capturedSessionConfig []acpagent.SessionConfigValue
-	newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) {
+	newACPAgent = func(_ context.Context, cfg acpagent.Config) (agent.Agent, error) {
 		capturedReasoningEffort = cfg.ReasoningEffort
 		capturedSessionConfig = cfg.SessionConfig
 		return nil, nil
@@ -345,7 +334,7 @@ func TestFactoryBuild_BuildRequestReasoningEffortOverridesProvider(t *testing.T)
 	})
 
 	var capturedReasoningEffort string
-	newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) {
+	newACPAgent = func(_ context.Context, cfg acpagent.Config) (agent.Agent, error) {
 		capturedReasoningEffort = cfg.ReasoningEffort
 		return nil, nil
 	}
@@ -379,7 +368,7 @@ func TestFactoryBuild_AllowsReasoningEffortOverrideForGenericACP(t *testing.T) {
 	})
 
 	var capturedReasoningEffort string
-	newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) {
+	newACPAgent = func(_ context.Context, cfg acpagent.Config) (agent.Agent, error) {
 		capturedReasoningEffort = cfg.ReasoningEffort
 		return nil, nil
 	}
@@ -411,7 +400,7 @@ func TestFactoryBuild_UsesExactACPConfigOptionIDsInOrder(t *testing.T) {
 	})
 
 	var captured []acpagent.SessionConfigValue
-	newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) {
+	newACPAgent = func(_ context.Context, cfg acpagent.Config) (agent.Agent, error) {
 		captured = cfg.SessionConfig
 		return nil, nil
 	}
@@ -447,7 +436,7 @@ func TestACPConstructor_PassesConfiguredSlogLogger(t *testing.T) {
 	})
 
 	var capturedLogger *slog.Logger
-	newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) {
+	newACPAgent = func(_ context.Context, cfg acpagent.Config) (agent.Agent, error) {
 		capturedLogger = cfg.Logger
 		return nil, nil
 	}
@@ -482,78 +471,22 @@ func TestACPConstructor_PassesConfiguredSlogLogger(t *testing.T) {
 	}
 }
 
-func TestFactoryBuild_DefaultACPStderrWriterIsProcessStderr(t *testing.T) {
-	origNewACPAgent := newACPAgent
-	t.Cleanup(func() {
-		newACPAgent = origNewACPAgent
-	})
-
-	var capturedStderr any
-	newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) {
-		capturedStderr = cfg.Stderr
-		return nil, nil
-	}
-
-	agents := map[string]agentconfig.Config{
-		"test-acp": {
-			Type: agentconfig.AgentTypeGenericACP,
-			GenericACP: &agentconfig.ACPConfig{
-				Cmd: []string{"fake-acp", "serve"},
-			},
+func TestLocalACPCommandStderr(t *testing.T) {
+	providers := map[string]agentconfig.Config{
+		"fixture": {
+			Type:       agentconfig.AgentTypeGenericACP,
+			GenericACP: &agentconfig.ACPConfig{Cmd: helperACPCommand(t)},
 		},
 	}
-	f := New(agents, mcpregistry.New(nil))
-
-	_, err := f.Build(context.Background(), BuildRequest{
-		AgentID:          "test-acp",
-		WorkingDirectory: t.TempDir(),
-	})
-	if err != nil {
-		t.Fatalf("Build() error = %v", err)
+	cmd := localFixtureCommand(t, New(providers, nil), "fixture")
+	if cmd.Stderr != os.Stderr {
+		t.Fatal("default ACP stderr writer must be process stderr")
 	}
 
-	stderrFile, ok := capturedStderr.(*os.File)
-	if !ok {
-		t.Fatalf("ACP stderr writer type = %T, want *os.File", capturedStderr)
-	}
-	if stderrFile != os.Stderr {
-		t.Fatalf("ACP stderr writer = %p, want process stderr %p", stderrFile, os.Stderr)
-	}
-}
-
-func TestFactoryBuild_WithStderrWriterOverridesACPStderr(t *testing.T) {
-	origNewACPAgent := newACPAgent
-	t.Cleanup(func() {
-		newACPAgent = origNewACPAgent
-	})
-
-	var capturedStderr any
-	newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) {
-		capturedStderr = cfg.Stderr
-		return nil, nil
-	}
-
-	agents := map[string]agentconfig.Config{
-		"test-acp": {
-			Type: agentconfig.AgentTypeGenericACP,
-			GenericACP: &agentconfig.ACPConfig{
-				Cmd: []string{"fake-acp", "serve"},
-			},
-		},
-	}
-	customStderr := &bytes.Buffer{}
-	f := New(agents, mcpregistry.New(nil), WithStderrWriter(customStderr))
-
-	_, err := f.Build(context.Background(), BuildRequest{
-		AgentID:          "test-acp",
-		WorkingDirectory: t.TempDir(),
-	})
-	if err != nil {
-		t.Fatalf("Build() error = %v", err)
-	}
-
-	if capturedStderr != customStderr {
-		t.Fatalf("ACP stderr writer = %T/%p, want custom writer %p", capturedStderr, capturedStderr, customStderr)
+	var buf bytes.Buffer
+	cmd = localFixtureCommand(t, New(providers, nil, WithStderrWriter(&buf)), "fixture")
+	if cmd.Stderr != &buf {
+		t.Fatal("wrong ACP stderr writer")
 	}
 }
 
@@ -566,7 +499,7 @@ func TestFactoryBuild_UsesBuildRequestMCPServerIDsOverride(t *testing.T) {
 	})
 
 	var capturedMCP map[string]acpagent.MCPServerConfig
-	newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) {
+	newACPAgent = func(_ context.Context, cfg acpagent.Config) (agent.Agent, error) {
 		capturedMCP = cfg.MCPServers
 		return nil, nil
 	}
@@ -710,7 +643,7 @@ func TestACPConstructor_UsesInstructionAndGlobalInstruction(t *testing.T) {
 	var capturedInstruction string
 	var capturedGlobalInstruction string
 	var capturedOutputKey string
-	newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) {
+	newACPAgent = func(_ context.Context, cfg acpagent.Config) (agent.Agent, error) {
 		capturedInstruction = cfg.Instruction
 		capturedGlobalInstruction = cfg.GlobalInstruction
 		capturedOutputKey = cfg.OutputKey
