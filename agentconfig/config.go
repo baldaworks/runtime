@@ -572,15 +572,39 @@ func NormalizeACPConfigs(cfgs map[string]Config, executablePath string) (map[str
 	return NormalizeConfigs(cfgs, executablePath)
 }
 
-func resolveACPConfig(base ResolvedConfig, resolvedType string, spec ACPConfig) ResolvedConfig {
-	base.Type = resolvedType
-	base.Environment = newEnvironmentPolicy(spec.InheritEnv, spec.Env)
-	base.RegistryID = strings.TrimSpace(spec.RegistryID)
+// NormalizeACPStreamConfig resolves session settings for a caller-supplied ACP
+// stream. Local executable recipes, environment and MCP bindings do not apply.
+func NormalizeACPStreamConfig(cfg Config) (ResolvedConfig, error) {
+	if !IsACPType(cfg.Type) {
+		return ResolvedConfig{}, fmt.Errorf("a single ACP provider is required for a custom dialer")
+	}
+	spec, ok := cfg.selectedACPBlock()
+	blocks := configuredBlockNames(cfg)
+	if !ok || len(blocks) > 1 || (len(blocks) == 1 && canonicalAgentType(blocks[0]) != canonicalAgentType(cfg.Type)) {
+		return ResolvedConfig{}, fmt.Errorf("expected one configuration block for %q", cfg.Type)
+	}
+	return resolveACPSession(ResolvedConfig{
+		ConfiguredType:     strings.TrimSpace(cfg.Type),
+		DriverType:         canonicalAgentType(cfg.Type),
+		Type:               AgentTypeGenericACP,
+		SystemInstructions: cfg.SystemInstructions,
+	}, *spec), nil
+}
+
+func resolveACPSession(base ResolvedConfig, spec ACPConfig) ResolvedConfig {
 	base.Model = spec.Model
 	base.ModelConfigID = strings.TrimSpace(spec.ModelConfigID)
 	base.ReasoningEffort = strings.TrimSpace(spec.ReasoningEffort)
 	base.ReasoningEffortConfigID = strings.TrimSpace(spec.ReasoningEffortConfigID)
 	base.Mode = spec.Mode
+	return base
+}
+
+func resolveACPConfig(base ResolvedConfig, resolvedType string, spec ACPConfig) ResolvedConfig {
+	base = resolveACPSession(base, spec)
+	base.Type = resolvedType
+	base.Environment = newEnvironmentPolicy(spec.InheritEnv, spec.Env)
+	base.RegistryID = strings.TrimSpace(spec.RegistryID)
 	base.Command = resolveTemplatedArgs(spec.Cmd, spec.Model)
 	if len(spec.ExtraArgs) > 0 {
 		base.Command = append(base.Command, resolveTemplatedArgs(spec.ExtraArgs, spec.Model)...)

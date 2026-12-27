@@ -12,7 +12,7 @@ import (
 	"github.com/baldaworks/runtime/v2/agentconfig"
 	"github.com/baldaworks/runtime/v2/agentproduct"
 	"github.com/baldaworks/runtime/v2/mcpregistry"
-	acpagent "github.com/metalagman/go-adk-acpagent/v2"
+	acpagent "github.com/metalagman/go-adk-acpagent/v3"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/session"
 )
@@ -138,6 +138,10 @@ func TestBuildProductActualACPControlStaysLazyAndFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create session: %v", err)
 	}
+	// History without a matching v3 binding must never trigger session/new.
+	if err := svc.AppendEvent(t.Context(), created.Session, session.NewEvent(t.Context(), "prior-event")); err != nil {
+		t.Fatal(err)
+	}
 	got := product.Control.Inspect(t.Context(), created.Session)
 	if got.Status != agentproduct.ControlUnsupported || got.Reason != agentproduct.ReasonUnavailable {
 		t.Fatalf("Inspect unattached session = %#v", got)
@@ -151,6 +155,24 @@ func TestBuildProductActualACPControlStaysLazyAndFailsClosed(t *testing.T) {
 	}
 	if bytes.Contains(methods, []byte(`"method":"session/new"`)) || bytes.Contains(methods, []byte(`"method":"session/resume"`)) {
 		t.Fatalf("Inspect created or resumed an unattached session: %s", methods)
+	}
+
+	fresh, err := svc.Create(t.Context(), &session.CreateRequest{AppName: "product", UserID: "user"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		got := product.Control.Inspect(t.Context(), fresh.Session)
+		if got.Status != agentproduct.ControlReady || got.CurrentModel != "fixture-model" {
+			t.Fatalf("Inspect fresh session = %#v", got)
+		}
+	}
+	methods, err = os.ReadFile(methodLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Count(methods, []byte(`"method":"session/new"`)) != 1 || bytes.Contains(methods, []byte(`"method":"session/prompt"`)) {
+		t.Fatalf("expected one fresh session without a prompt: %s", methods)
 	}
 }
 

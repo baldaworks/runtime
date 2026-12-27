@@ -50,6 +50,30 @@ func TestBuiltinDriverRegistryDescriptorsAndAliases(t *testing.T) {
 	}
 }
 
+func TestNormalizeACPStreamConfigKeepsOnlySessionSettings(t *testing.T) {
+	cfg := Config{
+		Type: AgentTypeCodexACP, SystemInstructions: "instructions", MCPServers: []string{"private"},
+		CodexACP: &ACPConfig{
+			Cmd: []string{"local"}, ExtraArgs: []string{"private"}, Env: map[string]string{"TOKEN": "local-secret"},
+			Model: "model", ModelConfigID: "model-id", ReasoningEffort: "high", ReasoningEffortConfigID: "effort-id", Mode: "code",
+		},
+	}
+	want, err := NormalizeConfig(cfg, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.Command = nil
+	want.Environment = EnvironmentPolicy{}
+	want.MCPServers = nil
+	got, err := NormalizeACPStreamConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal("stream configuration changed session settings or retained process settings")
+	}
+}
+
 func TestNewDriverRegistryRejectsDuplicateKeys(t *testing.T) {
 	registration := func(agentType string, aliases ...string) driverRegistration {
 		return driverRegistration{

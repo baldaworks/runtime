@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -22,8 +23,9 @@ import (
 	"github.com/baldaworks/runtime/v2/poolagent"
 	"github.com/baldaworks/runtime/v2/sessionstate"
 	"github.com/go-playground/validator/v10"
+	"github.com/metalagman/go-adk-acpagent/v3"
+	"github.com/metalagman/go-adk-acpagent/v3/stdio"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/metalagman/go-adk-acpagent/v2"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/tool"
@@ -34,7 +36,8 @@ import (
 type BuildRequest struct {
 	// AgentID selects a provider entry from the factory registry.
 	AgentID string `json:"agent_id" validate:"required,min=1"`
-	// Name overrides the runtime agent display name.
+	// Name defaults to AgentID. ACP uses it as the session identity, so keep it
+	// stable, non-secret and unique per backend within an ADK session.
 	Name string `json:"name,omitempty"`
 	// Description overrides the runtime agent description.
 	Description string `json:"description,omitempty"`
@@ -46,6 +49,11 @@ type BuildRequest struct {
 	ReasoningEffort string `json:"reasoning_effort,omitempty" validate:"omitempty,oneof=minimal low medium high xhigh"`
 	// WorkingDirectory is the session working directory for the built agent.
 	WorkingDirectory string `json:"working_directory" validate:"required,min=1"`
+	// ACPDial opens one stream per attempt for this ACP provider only. When
+	// set, WorkingDirectory must be absolute on the agent host. Local commands,
+	// environment and MCP bindings are skipped. The dial context governs startup
+	// only. Close must interrupt pending reads and writes.
+	ACPDial acpagent.DialFunc `json:"-"`
 	// MCPServerIDs overrides provider-level MCP server references for this build.
 	MCPServerIDs []string `json:"mcp_server_ids,omitempty"`
 	// OutputKey stores the final visible model output in session state for this invocation.
@@ -101,6 +109,9 @@ func (r BuildRequest) Validate() error {
 	if r.WorkingDirectory != "" && strings.TrimSpace(r.WorkingDirectory) == "" {
 		errs = append(errs, "working_directory is required")
 	}
+	if r.ACPDial != nil && (!path.IsAbs(r.WorkingDirectory) || strings.ContainsRune(r.WorkingDirectory, '\x00')) {
+		errs = append(errs, "working_directory must be an absolute path on the agent host")
+	}
 	if len(errs) == 0 {
 		return nil
 	}
@@ -136,13 +147,6 @@ func WithAvailabilityIndependentMCP() Option {
 // providers are unaffected by a valid option.
 func WithACPInitializeTimeout(timeout time.Duration) Option {
 	return func(f *Factory) { f.acpInitializeTimeout = timeout }
-}
-
-// WithPermissionHandler configures a default ACP permission callback for all built agents.
-func WithPermissionHandler(handler acpagent.PermissionHandler) Option {
-	return func(f *Factory) {
-		f.permissionHandler = handler
-	}
 }
 
 // WithStderrWriter configures where ACP subprocess stderr is written.
@@ -286,13 +290,19 @@ func (f *Factory) build(ctx context.Context, req BuildRequest, withControl bool)
 		req.ModelOverride = &override
 	}
 	req.AgentID = strings.TrimSpace(req.AgentID)
-	req.WorkingDirectory = strings.TrimSpace(req.WorkingDirectory)
 
 	schemaCfg, ok := f.registry[req.AgentID]
 	if !ok {
 		return construction{}, fmt.Errorf("agent %q not found or unsupported", req.AgentID)
 	}
-	cfg, err := agentconfig.NormalizeConfig(schemaCfg, f.executablePath)
+	var cfg agentconfig.ResolvedConfig
+	var err error
+	if req.ACPDial != nil {
+		cfg, err = agentconfig.NormalizeACPStreamConfig(schemaCfg)
+	} else {
+		req.WorkingDirectory = strings.TrimSpace(req.WorkingDirectory)
+		cfg, err = agentconfig.NormalizeConfig(schemaCfg, f.executablePath)
+	}
 	if err != nil {
 		return construction{}, fmt.Errorf("normalize agent %q: %w", req.AgentID, err)
 	}
@@ -311,19 +321,20 @@ func (f *Factory) build(ctx context.Context, req BuildRequest, withControl bool)
 		req.deferProviderInit = true
 	}
 
-	mcpServerIDs := cfg.MCPServers
-	if req.MCPServerIDs != nil {
-		mcpServerIDs = req.MCPServerIDs
-	}
-
-	resolvedMCP, err := f.resolveMCPServers(req.AgentID, mcpServerIDs)
-	if err != nil {
-		return construction{}, err
-	}
-
-	resolvedMCP, err = selectMCPServers(resolvedMCP)
-	if err != nil {
-		return construction{}, err
+	var resolvedMCP map[string]agentconfig.MCPServerConfig
+	if req.ACPDial == nil {
+		mcpServerIDs := cfg.MCPServers
+		if req.MCPServerIDs != nil {
+			mcpServerIDs = req.MCPServerIDs
+		}
+		resolvedMCP, err = f.resolveMCPServers(req.AgentID, mcpServerIDs)
+		if err != nil {
+			return construction{}, err
+		}
+		resolvedMCP, err = selectMCPServers(resolvedMCP)
+		if err != nil {
+			return construction{}, err
+		}
 	}
 
 	ag, err := create(ctx, cfg, req, f, resolvedMCP)
@@ -694,8 +705,8 @@ var constructors = map[string]constructor{
 	agentconfig.AgentTypePool:       poolConstructor,
 }
 
-func newACPAgentDefault(cfg acpagent.Config) (agent.Agent, error) {
-	return acpagent.New(cfg)
+func newACPAgentDefault(ctx context.Context, cfg acpagent.Config) (agent.Agent, error) {
+	return acpagent.New(ctx, cfg)
 }
 
 func newHostedAgentDefault(cfg hostedagent.Config) (agent.Agent, error) {
@@ -767,9 +778,6 @@ var acpConstructor = func(ctx context.Context, cfg agentconfig.ResolvedConfig, r
 	if hasRequestTools(req) {
 		return nil, fmt.Errorf("%s agent does not support request tools", cfg.Type)
 	}
-	if len(cfg.Command) == 0 {
-		return nil, fmt.Errorf("generic_acp agent requires cmd")
-	}
 	schemaCfg, err := f.GetAgentConfig(req.AgentID)
 	if err != nil {
 		return nil, err
@@ -783,12 +791,16 @@ var acpConstructor = func(ctx context.Context, cfg agentconfig.ResolvedConfig, r
 	if f.availabilityIndependentMCP {
 		setupTimeout = mcpSetupTimeout
 	}
-	environment, err := cfg.Environment.Resolve(f.processEnvironment)
-	if err != nil {
-		return nil, fmt.Errorf("resolve ACP process environment: %w", err)
+	dial, cwd := req.ACPDial, req.WorkingDirectory
+	if dial == nil {
+		cmd, err := f.localACPCommand(cfg, cwd)
+		if err != nil {
+			return nil, err
+		}
+		dial, cwd = cmd.Dial, cmd.Dir
 	}
-	return newACPAgent(acpagent.Config{
-		Context:            ctx,
+	return newACPAgent(ctx, acpagent.Config{
+		Dial:               dial,
 		LazyInitialization: f.availabilityIndependentMCP || req.deferProviderInit,
 		SetupTimeout:       setupTimeout,
 		InitializeTimeout:  f.acpInitializeTimeout,
@@ -799,16 +811,33 @@ var acpConstructor = func(ctx context.Context, cfg agentconfig.ResolvedConfig, r
 		DesiredModel:      cloneOptionalString(req.ModelOverride),
 		Instruction:       effectiveInstruction(req, cfg),
 		GlobalInstruction: effectiveGlobalInstruction(req),
-		Command:           append([]string(nil), cfg.Command...),
-		Environment:       environment,
-		WorkingDir:        req.WorkingDirectory,
+		WorkingDir:        cwd,
 		ReasoningEffort:   reasoningEffort,
-		Stderr:            f.stderrWriter,
 		PermissionHandler: f.permissionHandler,
 		Logger:            slog.Default().With("component", "runtime.agentfactory.acp"),
 		MCPServers:        toRuntimeMCPServers(resolvedMCP),
 		OutputKey:         strings.TrimSpace(req.OutputKey),
 	})
+}
+
+func (f *Factory) localACPCommand(cfg agentconfig.ResolvedConfig, dir string) (stdio.Command, error) {
+	if len(cfg.Command) == 0 || strings.TrimSpace(cfg.Command[0]) == "" {
+		return stdio.Command{}, fmt.Errorf("generic_acp agent requires cmd")
+	}
+	cwd, err := normalizeSessionCWD(dir)
+	if err != nil {
+		return stdio.Command{}, err
+	}
+	env, err := cfg.Environment.Resolve(f.processEnvironment)
+	if err != nil {
+		return stdio.Command{}, fmt.Errorf("resolve ACP process environment: %w", err)
+	}
+	return stdio.Command{
+		Args:   append([]string(nil), cfg.Command...),
+		Dir:    cwd,
+		Env:    env,
+		Stderr: f.stderrWriter,
+	}, nil
 }
 
 func acpRecipeModel(req BuildRequest, cfg agentconfig.ResolvedConfig) string {

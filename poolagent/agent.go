@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/baldaworks/runtime/v2/agentconfig"
-	"github.com/metalagman/go-adk-acpagent/v2/acperror"
+	"github.com/metalagman/go-adk-acpagent/v3/acperror"
 
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/session"

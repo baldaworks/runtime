@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	acpagent "github.com/metalagman/go-adk-acpagent/v2"
+	acpagent "github.com/metalagman/go-adk-acpagent/v3"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -426,9 +426,9 @@ func TestMCPPoolACPContext(t *testing.T) {
 	original := newACPAgent
 	t.Cleanup(func() { newACPAgent = original })
 	var constructorCtx context.Context
-	newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) {
-		constructorCtx = cfg.Context //nolint:staticcheck // The current factory supplies this lifecycle context.
-		return newACPAgentDefault(cfg)
+	newACPAgent = func(ctx context.Context, cfg acpagent.Config) (agent.Agent, error) {
+		constructorCtx = ctx
+		return newACPAgentDefault(ctx, cfg)
 	}
 	t.Setenv("GO_WANT_AGENTFACTORY_ACP_HELPER", "1")
 	executable, err := os.Executable()

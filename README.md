@@ -219,8 +219,40 @@ must be authenticated with `grok login` or `XAI_API_KEY`.
 provider type, or configure Gemini explicitly through `generic_acp` if you need
 a custom ACP command path.
 
-Direct ACP agent construction lives in `github.com/metalagman/go-adk-acpagent/v2`.
-Runtime v2 uses that package internally through `agentfactory`.
+Direct ACP agent construction lives in `github.com/metalagman/go-adk-acpagent/v3`.
+Runtime v2 uses that package internally through `agentfactory`. The factory
+resolves the local working directory to one absolute path for the subprocess
+and the default ACP session directory. Keep `BuildRequest.Name` stable and
+unique per backend in a session. An omitted name defaults to `AgentID`.
+
+Use `WithPermissionHandlerV3` for native v3 callbacks. The existing
+`WithPermissionHandler` accepts v2 callbacks through a compatibility adapter.
+Both options configure the same callback. The last one wins.
+See the [ACP upgrade notes](MIGRATION.md#upgrading-acp-sessions) before upgrading a persistent session store.
+
+### Supply an ACP stream
+
+Set `BuildRequest.ACPDial` on a single ACP build to open a stream on demand.
+The dialer is local to the request and excluded from JSON. A nil dialer keeps
+the local subprocess path. Pools and hosted agents reject the option.
+
+Provide an absolute POSIX `WorkingDirectory` on the agent host. Runtime
+passes it through unchanged, without a local filesystem check. The ADK
+session's `cwd` key takes precedence over this default. The caller must keep
+that key in the same filesystem as the agent. The caller also owns credentials,
+host verification and selection of the remote process. Runtime skips local
+commands, environment, MCP configuration and request MCP overrides. Enforce
+any required tool policy before building the agent.
+
+For a stream-only build, `generic_acp` with an empty `GenericACP` block works
+without a command. Configuration validation and `Factory.ValidateAgent` still
+check the local provider recipe. Existing ACP session settings, permissions,
+model overrides and exact-session control apply to both transports.
+
+Return a new full-duplex stream per dial attempt. Its lifetime extends beyond
+the opening context. Clean up on dial failure, and make `Close` interrupt
+both reads and writes. The runtime takes ownership on success. A failed dial
+returns an error without trying a local command.
 
 ## Migration Notes
 
@@ -228,7 +260,7 @@ Runtime v2 uses that package internally through `agentfactory`.
 - `github.com/normahq/runtime/...` imports move to `github.com/baldaworks/runtime/v2/...`.
 - `github.com/normahq/norma/pkg/runtime/...` imports move to `github.com/baldaworks/runtime/v2/...`.
 - ADK imports must use `google.golang.org/adk/v2/...`.
-- The old `github.com/normahq/runtime/acpagent` package is removed; use `github.com/metalagman/go-adk-acpagent/v2`.
+- The old `github.com/normahq/runtime/acpagent` package is removed; use `github.com/metalagman/go-adk-acpagent/v3`.
 - The old `providererror` package is removed.
 - `agentconfig.MCPServerConfig` gained `DedupKey` and `DedupPreferred`. Both are
   additive and default to off. They replace the earlier behaviour where the

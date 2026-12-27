@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/baldaworks/runtime/v2/agentconfig"
-	"github.com/metalagman/go-adk-acpagent/v2"
+	"github.com/metalagman/go-adk-acpagent/v3"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
 	runnerpkg "google.golang.org/adk/v2/runner"
@@ -22,11 +22,12 @@ import (
 )
 
 func TestACPInitializeOptionProviderRouting(t *testing.T) {
+	const fixture = "fixture"
 	original := newACPAgent
 	t.Cleanup(func() { newACPAgent = original })
 	var captured acpagent.Config
-	newACPAgent = func(cfg acpagent.Config) (agent.Agent, error) { captured = cfg; return nil, nil }
-	cfg := &agentconfig.ACPConfig{Cmd: []string{"chosen-backend", "--exact"}, RegistryID: "fixture"}
+	newACPAgent = func(_ context.Context, cfg acpagent.Config) (agent.Agent, error) { captured = cfg; return nil, nil }
+	cfg := &agentconfig.ACPConfig{Cmd: []string{"chosen-backend", "--exact"}, RegistryID: fixture}
 	providers := []agentconfig.Config{
 		{Type: agentconfig.AgentTypeGenericACP, GenericACP: cfg},
 		{Type: agentconfig.AgentTypeCodexACP, CodexACP: cfg},
@@ -47,8 +48,8 @@ func TestACPInitializeOptionProviderRouting(t *testing.T) {
 					if lazy {
 						options = append(options, WithAvailabilityIndependentMCP())
 					}
-					f := New(map[string]agentconfig.Config{"fixture": provider}, nil, options...)
-					if _, err := f.Build(t.Context(), BuildRequest{AgentID: "fixture", WorkingDirectory: t.TempDir()}); err != nil {
+					f := New(map[string]agentconfig.Config{fixture: provider}, nil, options...)
+					if _, err := f.Build(t.Context(), BuildRequest{AgentID: fixture, WorkingDirectory: t.TempDir()}); err != nil {
 						t.Fatal(err)
 					}
 					wantSetup := time.Duration(0)
@@ -58,15 +59,19 @@ func TestACPInitializeOptionProviderRouting(t *testing.T) {
 					if captured.InitializeTimeout != budget || captured.SetupTimeout != wantSetup || captured.LazyInitialization != lazy {
 						t.Fatalf("timeouts/lazy = %v/%v/%v, want %v/%v/%v", captured.InitializeTimeout, captured.SetupTimeout, captured.LazyInitialization, budget, wantSetup, lazy)
 					}
-					if !reflect.DeepEqual(captured.Command, cfg.Cmd) {
-						t.Fatalf("command = %v, want %v", captured.Command, cfg.Cmd)
+					if captured.Dial == nil || captured.Name != fixture {
+						t.Fatalf("missing dialer or unexpected name %q", captured.Name)
+					}
+					cmd := localFixtureCommand(t, f, fixture)
+					if !reflect.DeepEqual(cmd.Args, cfg.Cmd) {
+						t.Fatalf("command = %v, want %v", cmd.Args, cfg.Cmd)
 					}
 				}
 			})
 		}
 	}
 	// An omitted option also retains the availability-independent 10s inheritance.
-	if _, err := New(map[string]agentconfig.Config{"fixture": providers[0]}, nil, WithAvailabilityIndependentMCP()).Build(t.Context(), BuildRequest{AgentID: "fixture", WorkingDirectory: t.TempDir()}); err != nil {
+	if _, err := New(map[string]agentconfig.Config{fixture: providers[0]}, nil, WithAvailabilityIndependentMCP()).Build(t.Context(), BuildRequest{AgentID: fixture, WorkingDirectory: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
 	if captured.InitializeTimeout != 0 || captured.SetupTimeout != 10*time.Second {
