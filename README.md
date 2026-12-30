@@ -342,7 +342,7 @@ and reconnect budgets remain unchanged.
 
 Use `Factory.OpenACPProbe` with the same agent ID, working directory and optional
 `ACPDial` as the build. Close the probe after inspection. It never sends a prompt.
-Supply confirmed explicit selections in `BuildRequest.ACPOptions` in replay order.
+Supply confirmed explicit selections in `BuildRequest.ACPOptions[providerID]` in replay order, including pool members.
 A nonempty slice replaces the entire legacy model, mode and reasoning recipe.
 The session model override takes precedence. A missing or unconfirmed option
 blocks the prompt. Hosted providers reject ACP options.

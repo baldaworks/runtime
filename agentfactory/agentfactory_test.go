@@ -442,10 +442,10 @@ func TestFactoryBuild_UsesExactACPConfigOptionIDsInOrder(t *testing.T) {
 		assert.Equal(t, &override, cfg.DesiredModel)
 		return nil, nil
 	}
-	req := BuildRequest{AgentID: "custom", WorkingDirectory: t.TempDir(), ACPOptions: options, ModelOverride: &override}
+	req := BuildRequest{AgentID: "custom", WorkingDirectory: t.TempDir(), ACPOptions: map[string][]acpagent.SessionConfigValue{"custom": options}, ModelOverride: &override}
 	_, err = f.Build(t.Context(), req)
 	assert.NoError(t, err)
-	req.ACPOptions = append(req.ACPOptions, options[0])
+	req.ACPOptions["custom"] = append(req.ACPOptions["custom"], options[0])
 	assert.Error(t, req.Validate())
 }
 
