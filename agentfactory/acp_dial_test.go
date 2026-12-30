@@ -194,3 +194,30 @@ func TestACPStreamOpeningCancellation(t *testing.T) {
 		t.Fatalf("opening error = %v, want deadline exceeded", err)
 	}
 }
+
+func TestOpenACPProbe(t *testing.T) {
+	dir := t.TempDir()
+	for _, remote := range []bool{false, true} {
+		log := filepath.Join(t.TempDir(), "rpc")
+		local := &agentconfig.ACPConfig{Cmd: helperACPCommand(t), Env: map[string]string{"GO_AGENTFACTORY_METHOD_LOG": log}}
+		req := BuildRequest{AgentID: "agent", WorkingDirectory: dir, MCPServerIDs: []string{"must-not-resolve"}}
+		if remote {
+			local = &agentconfig.ACPConfig{}
+			req.WorkingDirectory = remoteCWD
+			req.ACPDial = stdio.Command{Args: helperACPCommand(t), Dir: dir, Env: []string{"GO_AGENTFACTORY_METHOD_LOG=" + log}}.Dial
+		}
+		f := New(map[string]agentconfig.Config{"agent": {Type: agentconfig.AgentTypeOpenCodeACP, OpenCodeACP: local}}, nil)
+		probe, err := f.OpenACPProbe(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap := probe.Snapshot()
+		if err := probe.Close(); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(log)
+		if err != nil || len(snap.Options) != 1 || bytes.Contains(data, []byte("session/prompt")) || bytes.Contains(data, []byte("must-not-resolve")) || !bytes.Contains(data, []byte(req.WorkingDirectory)) {
+			t.Fatalf("unexpected probe %s %v", data, err)
+		}
+	}
+}

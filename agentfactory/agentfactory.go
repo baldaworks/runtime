@@ -54,6 +54,8 @@ type BuildRequest struct {
 	// environment and MCP bindings are skipped. The dial context governs startup
 	// only. Close must interrupt pending reads and writes.
 	ACPDial acpagent.DialFunc `json:"-"`
+	// ACPOptions replaces the legacy model, mode and reasoning recipe when nonempty.
+	ACPOptions []acpagent.SessionConfigValue `json:"-" validate:"-"`
 	// MCPServerIDs overrides provider-level MCP server references for this build.
 	MCPServerIDs []string `json:"mcp_server_ids,omitempty"`
 	// OutputKey stores the final visible model output in session state for this invocation.
@@ -111,6 +113,14 @@ func (r BuildRequest) Validate() error {
 	}
 	if r.ACPDial != nil && (!path.IsAbs(r.WorkingDirectory) || strings.ContainsRune(r.WorkingDirectory, '\x00')) {
 		errs = append(errs, "working_directory must be an absolute path on the agent host")
+	}
+	seen := make(map[string]bool, len(r.ACPOptions))
+	for _, v := range r.ACPOptions {
+		if v.ID == "" || strings.TrimSpace(v.ID) != v.ID || seen[v.ID] || (v.BoolValue == nil) == (v.Value == "") || strings.TrimSpace(v.Value) != v.Value {
+			errs = append(errs, "invalid or duplicate ACP option")
+			break
+		}
+		seen[v.ID] = true
 	}
 	if len(errs) == 0 {
 		return nil
@@ -305,6 +315,9 @@ func (f *Factory) build(ctx context.Context, req BuildRequest, withControl bool)
 	}
 	if err != nil {
 		return construction{}, fmt.Errorf("normalize agent %q: %w", req.AgentID, err)
+	}
+	if len(req.ACPOptions) > 0 && cfg.Type != agentconfig.AgentTypeGenericACP {
+		return construction{}, errors.New("ACP options require an ACP agent")
 	}
 	create, ok := constructors[cfg.Type]
 	if !ok {
@@ -799,25 +812,65 @@ var acpConstructor = func(ctx context.Context, cfg agentconfig.ResolvedConfig, r
 		}
 		dial, cwd = cmd.Dial, cmd.Dir
 	}
+	options := acpSessionConfigValues(acpRecipeModel(req, cfg), cfg.ModelConfigID, reasoningEffort, cfg.ReasoningEffortConfigID, cfg.Mode)
+	if len(req.ACPOptions) > 0 {
+		options = req.ACPOptions
+		reasoningEffort = ""
+	}
 	return newACPAgent(ctx, acpagent.Config{
 		Dial:               dial,
 		LazyInitialization: f.availabilityIndependentMCP || req.deferProviderInit,
 		SetupTimeout:       setupTimeout,
 		InitializeTimeout:  f.acpInitializeTimeout,
 
-		Name:              effectiveName(req),
-		Description:       effectiveDescription(req, cfg),
-		SessionConfig:     acpSessionConfigValues(acpRecipeModel(req, cfg), cfg.ModelConfigID, reasoningEffort, cfg.ReasoningEffortConfigID, cfg.Mode),
-		DesiredModel:      cloneOptionalString(req.ModelOverride),
-		Instruction:       effectiveInstruction(req, cfg),
-		GlobalInstruction: effectiveGlobalInstruction(req),
-		WorkingDir:        cwd,
-		ReasoningEffort:   reasoningEffort,
-		PermissionHandler: f.permissionHandler,
-		Logger:            slog.Default().With("component", "runtime.agentfactory.acp"),
-		MCPServers:        toRuntimeMCPServers(resolvedMCP),
-		OutputKey:         strings.TrimSpace(req.OutputKey),
+		Name:                effectiveName(req),
+		Description:         effectiveDescription(req, cfg),
+		SessionConfig:       options,
+		StrictSessionConfig: len(req.ACPOptions) > 0,
+		DesiredModel:        cloneOptionalString(req.ModelOverride),
+		Instruction:         effectiveInstruction(req, cfg),
+		GlobalInstruction:   effectiveGlobalInstruction(req),
+		WorkingDir:          cwd,
+		ReasoningEffort:     reasoningEffort,
+		PermissionHandler:   f.permissionHandler,
+		Logger:              slog.Default().With("component", "runtime.agentfactory.acp"),
+		MCPServers:          toRuntimeMCPServers(resolvedMCP),
+		OutputKey:           strings.TrimSpace(req.OutputKey),
 	})
+}
+
+// OpenACPProbe starts an isolated session without MCP, tools or a prompt.
+// The caller owns the returned probe and must close it.
+func (f *Factory) OpenACPProbe(ctx context.Context, req BuildRequest) (*acpagent.ConfigProbe, error) {
+	if err := req.Validate(); err != nil {
+		return nil, err
+	}
+	schema, err := f.GetAgentConfig(req.AgentID)
+	if err != nil {
+		return nil, err
+	}
+	dial, cwd := req.ACPDial, req.WorkingDirectory
+	if dial == nil {
+		cfg, err := agentconfig.NormalizeConfig(schema, f.executablePath)
+		if err != nil {
+			return nil, err
+		}
+		if cfg.Type != agentconfig.AgentTypeGenericACP {
+			return nil, errors.New("probe requires an ACP agent")
+		}
+		cmd, err := f.localACPCommand(cfg, cwd)
+		if err != nil {
+			return nil, err
+		}
+		dial, cwd = cmd.Dial, cmd.Dir
+	} else if _, err := agentconfig.NormalizeACPStreamConfig(schema); err != nil {
+		return nil, err
+	}
+	stream, err := dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return acpagent.OpenConfigProbe(ctx, stream, cwd)
 }
 
 func (f *Factory) localACPCommand(cfg agentconfig.ResolvedConfig, dir string) (stdio.Command, error) {
