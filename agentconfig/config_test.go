@@ -19,7 +19,7 @@ func TestCodexACPPackageUsesPinnedDefault(t *testing.T) {
 func TestAcpRunPackageUsesPinnedDefault(t *testing.T) {
 	t.Parallel()
 
-	if got, want := acpRunPackage(""), "@baldaworks/acprun@0.1.6"; got != want {
+	if got, want := acpRunPackage(""), "@baldaworks/acprun@0.2.1"; got != want {
 		t.Fatalf("acpRunPackage(\"\") = %q, want %q", got, want)
 	}
 	if got, want := acpRunPackage("0.2.0"), "@baldaworks/acprun@0.2.0"; got != want {
@@ -404,7 +404,7 @@ func TestNormalizeConfig(t *testing.T) {
 			exec: execPath,
 			want: ResolvedConfig{
 				Type:            AgentTypeGenericACP,
-				Command:         []string{"npx", "-y", "@baldaworks/acprun@0.1.6", "run", "antigravity-acp", "--trace"},
+				Command:         []string{"npx", "-y", "@baldaworks/acprun@0.2.1", "run", "antigravity-acp", "--trace"},
 				Model:           "gemini-2.5-pro",
 				Mode:            "plan",
 				ReasoningEffort: "high",
@@ -423,7 +423,7 @@ func TestNormalizeConfig(t *testing.T) {
 			exec: execPath,
 			want: ResolvedConfig{
 				Type:    AgentTypeGenericACP,
-				Command: []string{"npx", "-y", "@baldaworks/acprun@0.1.6", "run", "antigravity-acp", "--trace"},
+				Command: []string{"npx", "-y", "@baldaworks/acprun@0.2.1", "run", "antigravity-acp", "--trace"},
 				Model:   "gemini-2.5-flash",
 				Mode:    "code",
 			},
@@ -458,7 +458,7 @@ func TestNormalizeConfig(t *testing.T) {
 			exec: execPath,
 			want: ResolvedConfig{
 				Type:            AgentTypeGenericACP,
-				Command:         []string{"npx", "-y", "@baldaworks/acprun@0.1.6", "run", "amp-acp", "--verbose"},
+				Command:         []string{"npx", "-y", "@baldaworks/acprun@0.2.1", "run", "amp-acp", "--verbose"},
 				Model:           "default",
 				Mode:            "code",
 				ReasoningEffort: "medium",

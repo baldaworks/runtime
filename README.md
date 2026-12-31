@@ -337,3 +337,12 @@ shutdown still take precedence. The startup budget does not limit prompts or the
 healthy process lifetime; failed startup retains ACP-owned bounded cleanup,
 which may add its separate cleanup duration. Native MCP discovery, tool-call,
 and reconnect budgets remain unchanged.
+
+### ACP options
+
+Use `Factory.OpenACPProbe` with the same agent ID, working directory and optional
+`ACPDial` as the build. Close the probe after inspection. It never sends a prompt.
+Supply confirmed explicit selections in `BuildRequest.ACPOptions[providerID]` in replay order, including pool members.
+A nonempty slice replaces the entire legacy model, mode and reasoning recipe.
+The session model override takes precedence. A missing or unconfirmed option
+blocks the prompt. Hosted providers reject ACP options.

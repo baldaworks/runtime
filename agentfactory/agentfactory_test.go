@@ -427,6 +427,26 @@ func TestFactoryBuild_UsesExactACPConfigOptionIDsInOrder(t *testing.T) {
 		acpagent.SelectSessionConfigValue("thought_level", "medium"),
 		acpagent.SelectSessionConfigValue("mode", "code"),
 	}, captured)
+
+	options := []acpagent.SessionConfigValue{
+		acpagent.SelectSessionConfigValue("provider_model", "default"),
+		acpagent.BooleanSessionConfigValue("stream", false),
+		acpagent.SelectSessionConfigValue("effort", "ultra"),
+		acpagent.SelectSessionConfigValue("budget", "max"),
+	}
+	override := "other"
+	newACPAgent = func(_ context.Context, cfg acpagent.Config) (agent.Agent, error) {
+		assert.True(t, cfg.StrictSessionConfig)
+		assert.Equal(t, options, cfg.SessionConfig)
+		assert.Empty(t, cfg.ReasoningEffort)
+		assert.Equal(t, &override, cfg.DesiredModel)
+		return nil, nil
+	}
+	req := BuildRequest{AgentID: "custom", WorkingDirectory: t.TempDir(), ACPOptions: map[string][]acpagent.SessionConfigValue{"custom": options}, ModelOverride: &override}
+	_, err = f.Build(t.Context(), req)
+	assert.NoError(t, err)
+	req.ACPOptions["custom"] = append(req.ACPOptions["custom"], options[0])
+	assert.Error(t, req.Validate())
 }
 
 func TestACPConstructor_PassesConfiguredSlogLogger(t *testing.T) {
