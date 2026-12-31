@@ -7,7 +7,7 @@ require (
 	github.com/go-playground/validator/v10 v10.30.2
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/metalagman/go-adk-acpagent/v2 v2.10.0
-	github.com/metalagman/go-adk-acpagent/v3 v3.0.0
+	github.com/metalagman/go-adk-acpagent/v3 v3.1.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/openai/openai-go/v3 v3.111.0
 	github.com/rs/zerolog v1.35.1

@@ -97,7 +97,7 @@ const (
 	codexACPPackageName    = "codex-acp"
 	defaultCodexACPVersion = "1.11.0"
 	acpRunPackageName      = "@baldaworks/acprun"
-	defaultACPRunVersion   = "0.1.6"
+	defaultACPRunVersion   = "0.2.1"
 	npxCommand             = "npx"
 	npxYesFlag             = "-y"
 )

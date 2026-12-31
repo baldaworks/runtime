@@ -490,8 +490,8 @@ github.com/matttproud/golang_protobuf_extensions v1.0.1 h1:4hp9jkHxhMHkqkrB3Ix0j
 github.com/matttproud/golang_protobuf_extensions v1.0.1/go.mod h1:D8He9yQNgCq6Z5Ld7szi9bcBfOoFv/3dc6xSMkL2PC0=
 github.com/metalagman/go-adk-acpagent/v2 v2.10.0 h1:wP4jvXWEo9VNueZu0ORoPpnsoQSOoOO3wQQtLCpfIqc=
 github.com/metalagman/go-adk-acpagent/v2 v2.10.0/go.mod h1:1BAxnIzI9g14d4gECF755hsBnsI6Y23KNe60PwLEQQM=
-github.com/metalagman/go-adk-acpagent/v3 v3.0.0 h1:Jfq9CQ3uN76gvwPoBAPjFq6vbtJ4e+3//aMigrPzr8s=
-github.com/metalagman/go-adk-acpagent/v3 v3.0.0/go.mod h1:gI5d3fpYayA889gcbXWgyIrKHZ7yYtE79v5f+qkbx0c=
+github.com/metalagman/go-adk-acpagent/v3 v3.1.0 h1:xYWc846GH+qydd0iYIp6Nh6SFwn/89X7nJfaDZh2LGs=
+github.com/metalagman/go-adk-acpagent/v3 v3.1.0/go.mod h1:gI5d3fpYayA889gcbXWgyIrKHZ7yYtE79v5f+qkbx0c=
 github.com/mgechev/revive v1.15.0 h1:vJ0HzSBzfNyPbHKolgiFjHxLek9KUijhqh42yGoqZ8Q=
 github.com/mgechev/revive v1.15.0/go.mod h1:LlAKO3QQe9OJ0pVZzI2GPa8CbXGZ/9lNpCGvK4T/a8A=
 github.com/mitchellh/go-homedir v1.1.0 h1:lukF9ziXFxDFPkA1vsr5zpc1XuPDn/wFntq5mG+4E0Y=
